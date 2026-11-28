@@ -11,6 +11,7 @@ declare(strict_types=1);
 namespace SdAiAgent\Abilities;
 
 use SdAiAgent\Core\Net\SafeHttpClient;
+use SdAiAgent\Core\SiteSwitcher;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -363,20 +364,9 @@ class SeoAbilities {
 			return new \WP_Error( 'missing_post_id', 'post_id is required.' );
 		}
 
-		$switched = false;
-
-		if ( ! empty( $site_url ) && is_multisite() ) {
-			$blog_id = get_blog_id_from_url(
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_HOST ) ?? '' ),
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_PATH ) ?: '/' )
-			);
-
-			if ( $blog_id && $blog_id !== get_current_blog_id() ) {
-				switch_to_blog( $blog_id );
-				$switched = true;
-			}
+		$switched = SiteSwitcher::switch_for_ability( (string) $site_url, 'sd-ai-agent/seo-analyze-content' );
+		if ( is_wp_error( $switched ) ) {
+			return $switched;
 		}
 
 		$post = get_post( $post_id );

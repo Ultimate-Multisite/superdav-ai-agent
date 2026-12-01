@@ -27,6 +27,7 @@ use SdAiAgent\Core\PatternInserter;
 use SdAiAgent\Core\RateLimiter;
 use SdAiAgent\Core\RevisionGuard;
 use SdAiAgent\Models\MarkdownToBlocks;
+use SdAiAgent\Core\SiteSwitcher;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -2013,23 +2014,9 @@ class BlockAbilities {
 			return new \WP_Error( 'missing_input', 'Either post_id or content is required.' );
 		}
 
-		$switched = false;
-
-		if ( ! empty( $site_url ) && is_multisite() ) {
-			$blog_id = get_blog_id_from_url(
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_HOST ) ?? '' ),
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_PATH ) ?: '/' )
-			);
-
-			if ( $blog_id && $blog_id !== get_current_blog_id() ) {
-				switch_to_blog( $blog_id );
-				$switched = true;
-			} elseif ( ! $blog_id ) {
-				// @phpstan-ignore-next-line
-				return new \WP_Error( 'site_not_found', "Could not find a site matching URL: {$site_url}" );
-			}
+		$switched = SiteSwitcher::switch_for_ability( (string) $site_url, 'sd-ai-agent/parse-block-content' );
+		if ( is_wp_error( $switched ) ) {
+			return $switched;
 		}
 
 		if ( $post_id ) {

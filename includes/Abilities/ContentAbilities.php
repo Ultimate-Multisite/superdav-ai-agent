@@ -10,6 +10,9 @@ declare(strict_types=1);
 
 namespace SdAiAgent\Abilities;
 
+use SdAiAgent\Core\SiteSwitcher;
+use WP_Error;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -190,29 +193,18 @@ class ContentAbilities {
 	 * Handle the content-analyze ability call.
 	 *
 	 * @param array<string,mixed> $input Input with optional post_type, limit, site_url.
-	 * @return array<string,mixed> Content analysis results.
+	 * @return array<string,mixed>|WP_Error Content analysis results.
 	 */
-	public static function handle_content_analyze( array $input ): array {
+	public static function handle_content_analyze( array $input ): array|WP_Error {
 		// @phpstan-ignore-next-line
 		$post_type = sanitize_text_field( $input['post_type'] ?? 'post' );
 		// @phpstan-ignore-next-line
 		$limit    = min( 100, max( 1, (int) ( $input['limit'] ?? 20 ) ) );
 		$site_url = $input['site_url'] ?? '';
 
-		$switched = false;
-
-		if ( ! empty( $site_url ) && is_multisite() ) {
-			$blog_id = get_blog_id_from_url(
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_HOST ) ?? '' ),
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_PATH ) ?: '/' )
-			);
-
-			if ( $blog_id && $blog_id !== get_current_blog_id() ) {
-				switch_to_blog( $blog_id );
-				$switched = true;
-			}
+		$switched = SiteSwitcher::switch_for_ability( (string) $site_url, 'sd-ai-agent/content-analyze' );
+		if ( is_wp_error( $switched ) ) {
+			return $switched;
 		}
 
 		$posts = get_posts(
@@ -347,27 +339,16 @@ class ContentAbilities {
 	 * Handle the content-performance-report ability call.
 	 *
 	 * @param array<string,mixed> $input Input with optional days, site_url.
-	 * @return array<string,mixed> Performance report.
+	 * @return array<string,mixed>|WP_Error Performance report.
 	 */
-	public static function handle_performance_report( array $input ): array {
+	public static function handle_performance_report( array $input ): array|WP_Error {
 		// @phpstan-ignore-next-line
 		$days     = max( 1, min( 365, (int) ( $input['days'] ?? 30 ) ) );
 		$site_url = $input['site_url'] ?? '';
 
-		$switched = false;
-
-		if ( ! empty( $site_url ) && is_multisite() ) {
-			$blog_id = get_blog_id_from_url(
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_HOST ) ?? '' ),
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_PATH ) ?: '/' )
-			);
-
-			if ( $blog_id && $blog_id !== get_current_blog_id() ) {
-				switch_to_blog( $blog_id );
-				$switched = true;
-			}
+		$switched = SiteSwitcher::switch_for_ability( (string) $site_url, 'sd-ai-agent/content-performance-report' );
+		if ( is_wp_error( $switched ) ) {
+			return $switched;
 		}
 
 		$result = self::generate_performance_report( $days );
@@ -383,9 +364,9 @@ class ContentAbilities {
 	 * Handle the create-contact-form ability call.
 	 *
 	 * @param array<string,mixed> $input Input with optional title, recipient_email, submit_label, site_url.
-	 * @return array<string,mixed> Contact form result.
+	 * @return array<string,mixed>|WP_Error Contact form result.
 	 */
-	public static function handle_create_contact_form( array $input ): array {
+	public static function handle_create_contact_form( array $input ): array|WP_Error {
 		// @phpstan-ignore-next-line
 		$title = sanitize_text_field( $input['title'] ?? __( 'Contact Form', 'superdav-ai-agent' ) );
 		if ( '' === $title ) {
@@ -405,20 +386,9 @@ class ContentAbilities {
 		}
 
 		$site_url = $input['site_url'] ?? '';
-		$switched = false;
-
-		if ( ! empty( $site_url ) && is_multisite() ) {
-			$blog_id = get_blog_id_from_url(
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_HOST ) ?? '' ),
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_PATH ) ?: '/' )
-			);
-
-			if ( $blog_id && $blog_id !== get_current_blog_id() ) {
-				switch_to_blog( $blog_id );
-				$switched = true;
-			}
+		$switched = SiteSwitcher::switch_for_ability( (string) $site_url, 'sd-ai-agent/create-contact-form' );
+		if ( is_wp_error( $switched ) ) {
+			return $switched;
 		}
 
 		$result = self::create_contact_form_result( $title, $recipient_email, $submit_label );

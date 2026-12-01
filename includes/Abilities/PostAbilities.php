@@ -22,6 +22,7 @@ use SdAiAgent\Core\RevisionGuard;
 use SdAiAgent\Models\MarkdownToBlocks;
 use WP_Error;
 use WP_Post;
+use SdAiAgent\Core\SiteSwitcher;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -780,18 +781,9 @@ class PostAbilities {
 		// @phpstan-ignore-next-line
 		$site_url = $input['site_url'] ?? '';
 
-		$switched = false;
-		if ( ! empty( $site_url ) && is_multisite() ) {
-			$blog_id = get_blog_id_from_url(
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_HOST ) ?? '' ),
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_PATH ) ?: '/' )
-			);
-			if ( $blog_id && $blog_id !== get_current_blog_id() ) {
-				switch_to_blog( $blog_id );
-				$switched = true;
-			}
+		$switched = SiteSwitcher::switch_for_ability( (string) $site_url, 'sd-ai-agent/list-posts' );
+		if ( is_wp_error( $switched ) ) {
+			return $switched;
 		}
 
 		$query_args = array_merge(
@@ -1292,20 +1284,26 @@ class PostAbilities {
 			$status = 'draft';
 		}
 
-		$switched = false;
+		$switched = SiteSwitcher::switch_for_ability( (string) $site_url, 'sd-ai-agent/create-post' );
+		if ( is_wp_error( $switched ) ) {
+			return $switched;
+		}
 
-		if ( ! empty( $site_url ) && is_multisite() ) {
-			$blog_id = get_blog_id_from_url(
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_HOST ) ?? '' ),
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_PATH ) ?: '/' )
-			);
-
-			if ( $blog_id && $blog_id !== get_current_blog_id() ) {
-				switch_to_blog( $blog_id );
-				$switched = true;
+		// Re-check the post type's create capability on the (possibly switched) site.
+		$post_type_object = get_post_type_object( $post_type );
+		if (
+			! $post_type_object
+			|| ! current_user_can( $post_type_object->cap->create_posts )
+			|| ( in_array( $status, [ 'publish', 'private' ], true ) && ! current_user_can( $post_type_object->cap->publish_posts ) )
+		) {
+			if ( $switched ) {
+				restore_current_blog();
 			}
+			return new WP_Error(
+				'sd_ai_agent_create_post_forbidden',
+				__( 'You are not allowed to create this content type on the requested site.', 'superdav-ai-agent' ),
+				array( 'status' => 403 )
+			);
 		}
 
 		$post_data = [
@@ -1532,20 +1530,9 @@ class PostAbilities {
 			return $rate_check;
 		}
 
-		$switched = false;
-
-		if ( ! empty( $site_url ) && is_multisite() ) {
-			$blog_id = get_blog_id_from_url(
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_HOST ) ?? '' ),
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_PATH ) ?: '/' )
-			);
-
-			if ( $blog_id && $blog_id !== get_current_blog_id() ) {
-				switch_to_blog( $blog_id );
-				$switched = true;
-			}
+		$switched = SiteSwitcher::switch_for_ability( (string) $site_url, 'sd-ai-agent/update-post' );
+		if ( is_wp_error( $switched ) ) {
+			return $switched;
 		}
 
 		$post = get_post( $post_id );
@@ -1906,20 +1893,9 @@ class PostAbilities {
 			return new WP_Error( 'ai_agent_empty_content', __( 'content is required and cannot be empty.', 'superdav-ai-agent' ) );
 		}
 
-		$switched = false;
-
-		if ( ! empty( $site_url ) && is_multisite() ) {
-			$blog_id = get_blog_id_from_url(
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_HOST ) ?? '' ),
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_PATH ) ?: '/' )
-			);
-
-			if ( $blog_id && $blog_id !== get_current_blog_id() ) {
-				switch_to_blog( $blog_id );
-				$switched = true;
-			}
+		$switched = SiteSwitcher::switch_for_ability( (string) $site_url, 'sd-ai-agent/append-post-content' );
+		if ( is_wp_error( $switched ) ) {
+			return $switched;
 		}
 
 		$post = PagePreviewWorkspace::get_working_post( $post_id );
@@ -2043,20 +2019,9 @@ class PostAbilities {
 			return new WP_Error( 'ai_agent_empty_post_id', __( 'post_id is required.', 'superdav-ai-agent' ) );
 		}
 
-		$switched = false;
-
-		if ( ! empty( $site_url ) && is_multisite() ) {
-			$blog_id = get_blog_id_from_url(
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_HOST ) ?? '' ),
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_PATH ) ?: '/' )
-			);
-
-			if ( $blog_id && $blog_id !== get_current_blog_id() ) {
-				switch_to_blog( $blog_id );
-				$switched = true;
-			}
+		$switched = SiteSwitcher::switch_for_ability( (string) $site_url, 'sd-ai-agent/delete-post' );
+		if ( is_wp_error( $switched ) ) {
+			return $switched;
 		}
 
 		$post = get_post( $post_id );
@@ -2125,20 +2090,9 @@ class PostAbilities {
 			return new WP_Error( 'ai_agent_empty_post_id', __( 'post_id is required.', 'superdav-ai-agent' ) );
 		}
 
-		$switched = false;
-
-		if ( ! empty( $site_url ) && is_multisite() ) {
-			$blog_id = get_blog_id_from_url(
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_HOST ) ?? '' ),
-				// @phpstan-ignore-next-line
-				(string) ( wp_parse_url( $site_url, PHP_URL_PATH ) ?: '/' )
-			);
-
-			if ( $blog_id && $blog_id !== get_current_blog_id() ) {
-				switch_to_blog( $blog_id );
-				$switched = true;
-			}
+		$switched = SiteSwitcher::switch_for_ability( (string) $site_url, 'sd-ai-agent/set-featured-image' );
+		if ( is_wp_error( $switched ) ) {
+			return $switched;
 		}
 
 		$post = get_post( $post_id );

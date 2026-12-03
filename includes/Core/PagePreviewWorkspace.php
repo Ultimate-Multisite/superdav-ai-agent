@@ -234,10 +234,12 @@ final class PagePreviewWorkspace {
 			if ( is_wp_error( $integrity ) ) {
 				return $integrity;
 			}
-			$metadata = $workspace['metadata'];
-			$autosave = $workspace['autosave'];
+			$metadata               = $workspace['metadata'];
+			$autosave               = $workspace['autosave'];
+			$former_context_id      = (string) ( $metadata['context_id'] ?? '' );
+			$metadata['context_id'] = self::context_id();
 		} else {
-			$metadata = array(
+			$metadata          = array(
 				'format_version'    => self::FORMAT_VERSION,
 				'workspace_id'      => wp_generate_uuid4(),
 				'context_id'        => self::context_id(),
@@ -250,7 +252,8 @@ final class PagePreviewWorkspace {
 				'fields'            => array(),
 				'created_at'        => time(),
 			);
-			$autosave = null;
+			$autosave          = null;
+			$former_context_id = '';
 		}
 
 		$title   = $autosave instanceof WP_Post ? $autosave->post_title : $parent->post_title;
@@ -333,13 +336,13 @@ final class PagePreviewWorkspace {
 			remove_action( 'wp_after_insert_post', $persist_ownership, 10 );
 		}
 		if ( is_wp_error( $autosave_id ) ) {
-			if ( ! ( $autosave instanceof WP_Post ) ) {
+			if ( ! ( $autosave instanceof WP_Post ) || $former_context_id !== self::context_id() ) {
 				self::release_context_scope( $post_id );
 			}
 			return $autosave_id;
 		}
 		if ( (int) $autosave_id <= 0 ) {
-			if ( ! ( $autosave instanceof WP_Post ) ) {
+			if ( ! ( $autosave instanceof WP_Post ) || $former_context_id !== self::context_id() ) {
 				self::release_context_scope( $post_id );
 			}
 			return new WP_Error(
@@ -352,6 +355,15 @@ final class PagePreviewWorkspace {
 		// Keep this idempotent write for WordPress implementations that suppress
 		// the normal post-insertion hook while creating autosave revisions.
 		update_metadata( 'post', (int) $autosave_id, self::META_KEY, $metadata );
+		$persisted_metadata = get_metadata( 'post', (int) $autosave_id, self::META_KEY, true );
+		if (
+			is_array( $persisted_metadata )
+			&& self::context_id() === (string) ( $persisted_metadata['context_id'] ?? '' )
+			&& '' !== $former_context_id
+			&& $former_context_id !== self::context_id()
+		) {
+			self::release_context_scope_for( $post_id, $former_context_id );
+		}
 
 		return self::build_descriptor( $parent, (int) $autosave_id, $metadata );
 	}
@@ -466,6 +478,13 @@ final class PagePreviewWorkspace {
 				array( 'status' => 409 )
 			);
 		}
+		if ( self::context_id() !== (string) ( $workspace['metadata']['context_id'] ?? '' ) ) {
+			return new WP_Error(
+				'sd_ai_agent_preview_target_mismatch',
+				__( 'The page preview workspace is now owned by another agent run.', 'superdav-ai-agent' ),
+				array( 'status' => 409 )
+			);
+		}
 		$deleted = false !== wp_delete_post_revision( (int) $workspace['autosave']->ID );
 		if ( $deleted ) {
 			self::release_context_scope( $post_id );
@@ -499,15 +518,23 @@ final class PagePreviewWorkspace {
 
 	/** Release this context's page scope after commit or discard. */
 	private static function release_context_scope( int $post_id ): void {
-		$key = self::context_lock_key();
+		self::release_context_scope_for( $post_id, self::context_id() );
+	}
+
+	/** Release a named context's scope only when it still identifies this page. */
+	private static function release_context_scope_for( int $post_id, string $context_id ): void {
+		$key = self::context_lock_key_for( $context_id );
 		if ( '' !== $key && $post_id === (int) get_transient( $key ) ) {
 			delete_transient( $key );
 		}
 	}
 
 	private static function context_lock_key(): string {
-		$context = self::context_id();
-		return '' === $context ? '' : self::CONTEXT_LOCK_PREFIX . substr( hash( 'sha256', $context ), 0, 32 );
+		return self::context_lock_key_for( self::context_id() );
+	}
+
+	private static function context_lock_key_for( string $context_id ): string {
+		return '' === $context_id ? '' : self::CONTEXT_LOCK_PREFIX . substr( hash( 'sha256', $context_id ), 0, 32 );
 	}
 
 	/**
@@ -530,7 +557,8 @@ final class PagePreviewWorkspace {
 		$metadata = get_metadata( 'post', $autosave->ID, self::META_KEY, true );
 		$owned    = is_array( $metadata )
 			&& self::FORMAT_VERSION === (int) ( $metadata['format_version'] ?? 0 )
-			&& self::context_id() === (string) ( $metadata['context_id'] ?? '' )
+			&& '' !== self::context_id()
+			&& '' !== (string) ( $metadata['context_id'] ?? '' )
 			&& get_current_user_id() === (int) ( $metadata['user_id'] ?? 0 )
 			&& $post_id === (int) ( $metadata['parent_id'] ?? 0 );
 		if ( ! $owned ) {
@@ -549,7 +577,6 @@ final class PagePreviewWorkspace {
 				$normalized_metadata[ $key ] = $value;
 			}
 		}
-
 		return array(
 			'parent'   => $parent,
 			'autosave' => $autosave,
@@ -588,7 +615,12 @@ final class PagePreviewWorkspace {
 		}
 
 		$metadata = $workspace['metadata'];
-		if ( $workspace_id !== (string) ( $metadata['workspace_id'] ?? '' ) || $autosave_id !== (int) $workspace['autosave']->ID ) {
+		if (
+			$workspace_id !== (string) ( $metadata['workspace_id'] ?? '' )
+			|| $autosave_id !== (int) $workspace['autosave']->ID
+			|| (int) ( $target['generation'] ?? 0 ) !== (int) ( $metadata['generation'] ?? 0 )
+			|| (string) ( $target['working_hash'] ?? '' ) !== (string) ( $metadata['working_hash'] ?? '' )
+		) {
 			return new WP_Error(
 				'sd_ai_agent_preview_target_mismatch',
 				__( 'The approved page preview does not match the current working copy.', 'superdav-ai-agent' ),

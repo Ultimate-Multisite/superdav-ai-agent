@@ -86,9 +86,11 @@ class PagePreviewWorkspaceTest extends WP_UnitTestCase {
 
 		$result = PagePreviewWorkspace::commit(
 			array(
-				'post_id'     => $post_id,
-				'revision_id' => $preview['autosave_id'],
+				'post_id'      => $post_id,
+				'revision_id'  => $preview['autosave_id'],
 				'workspace_id' => $preview['workspace_id'],
+				'generation'   => $preview['generation'],
+				'working_hash' => $preview['working_hash'],
 			)
 		);
 
@@ -116,6 +118,8 @@ class PagePreviewWorkspaceTest extends WP_UnitTestCase {
 				'post_id'      => $post_id,
 				'revision_id'  => $preview['autosave_id'],
 				'workspace_id' => $preview['workspace_id'],
+				'generation'   => $preview['generation'],
+				'working_hash' => $preview['working_hash'],
 			)
 		);
 
@@ -144,6 +148,8 @@ class PagePreviewWorkspaceTest extends WP_UnitTestCase {
 				'post_id'      => $post_id,
 				'revision_id'  => $preview['autosave_id'],
 				'workspace_id' => $preview['workspace_id'],
+				'generation'   => $preview['generation'],
+				'working_hash' => $preview['working_hash'],
 			)
 		);
 
@@ -201,6 +207,56 @@ class PagePreviewWorkspaceTest extends WP_UnitTestCase {
 		$this->assertSame( $first['workspace_id'], $second['workspace_id'] );
 		$this->assertSame( 'Live copy', get_post( $post_id )->post_content );
 		$this->assertSame( 'Session A preview', PagePreviewWorkspace::get_working_post( $post_id )->post_content );
+	}
+
+	/** Adoption fences stale cleanup and releases the former run's page scope. */
+	public function test_adoption_fences_stale_discard_and_releases_former_scope(): void {
+		$first_page  = self::factory()->post->create( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_content' => 'First live' ) );
+		$second_page = self::factory()->post->create( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_content' => 'Second live' ) );
+		PagePreviewWorkspace::deactivate();
+		PagePreviewWorkspace::activate( PageCompletionGate::PROFILE_INCREMENTAL, 111, '', true );
+		$first = PagePreviewWorkspace::stage_fields( $first_page, array( 'post_content' => 'Session A preview' ) );
+		$this->assertIsArray( $first );
+
+		PagePreviewWorkspace::deactivate();
+		PagePreviewWorkspace::activate( PageCompletionGate::PROFILE_INCREMENTAL, 222, '', true );
+		$adopted = PagePreviewWorkspace::stage_fields( $first_page, array( 'post_title' => 'Session B title' ) );
+		$this->assertIsArray( $adopted );
+
+		PagePreviewWorkspace::deactivate();
+		PagePreviewWorkspace::activate( PageCompletionGate::PROFILE_INCREMENTAL, 111, '', true );
+		$discarded = PagePreviewWorkspace::discard( $first_page, (string) $first['workspace_id'] );
+		$this->assertWPError( $discarded );
+		$this->assertSame( 'sd_ai_agent_preview_target_mismatch', $discarded->get_error_code() );
+		$this->assertInstanceOf( \WP_Post::class, wp_get_post_autosave( $first_page, $this->user_id ) );
+		$this->assertIsArray( PagePreviewWorkspace::stage_fields( $second_page, array( 'post_content' => 'Session A second preview' ) ) );
+
+		PagePreviewWorkspace::deactivate();
+		PagePreviewWorkspace::activate( PageCompletionGate::PROFILE_INCREMENTAL, 222, '', true );
+		$this->assertTrue( PagePreviewWorkspace::discard( $first_page, (string) $adopted['workspace_id'] ) );
+	}
+
+	/** A gate cannot publish a workspace generation changed after validation. */
+	public function test_commit_rejects_preview_changed_after_gate_target_was_created(): void {
+		$post_id = self::factory()->post->create( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_content' => 'Live copy' ) );
+		$first   = PagePreviewWorkspace::stage_fields( $post_id, array( 'post_content' => 'First preview' ) );
+		$this->assertIsArray( $first );
+		$second = PagePreviewWorkspace::stage_fields( $post_id, array( 'post_content' => 'Second preview' ) );
+		$this->assertIsArray( $second );
+
+		$result = PagePreviewWorkspace::commit(
+			array(
+				'post_id'      => $post_id,
+				'revision_id'  => $first['autosave_id'],
+				'workspace_id' => $first['workspace_id'],
+				'generation'   => $first['generation'],
+				'working_hash' => $first['working_hash'],
+			)
+		);
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'sd_ai_agent_preview_target_mismatch', $result->get_error_code() );
+		$this->assertSame( 'Live copy', get_post( $post_id )->post_content );
 	}
 
 	/** One run cannot accumulate a non-atomic set of unrelated page previews. */

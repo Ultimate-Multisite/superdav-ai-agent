@@ -1593,8 +1593,9 @@ class PostAbilities {
 			return $guard;
 		}
 
-		$post_data             = [ 'ID' => $post_id ];
-		$ignored_status_change = false;
+		$post_data              = [ 'ID' => $post_id ];
+		$ignored_status_change  = false;
+		$status_already_current = false;
 
 		// Some strict provider adapters materialize every omitted optional field as
 		// an empty string/array (and choose the first enum value, "draft"). Treat
@@ -1634,6 +1635,8 @@ class PostAbilities {
 			$preview_status_change   = PagePreviewWorkspace::governs( $post )
 				&& in_array( $new_status, $allowed_statuses, true )
 				&& $new_status !== $post->post_status;
+			$status_already_current  = in_array( $new_status, $allowed_statuses, true )
+				&& $new_status === $post->post_status;
 			if ( $preview_status_change && true !== ( $input['confirm_status_change'] ?? false ) ) {
 				if ( $switched ) {
 					restore_current_blog();
@@ -1643,7 +1646,7 @@ class PostAbilities {
 					__( 'Changing the status of a published page requires confirm_status_change=true.', 'superdav-ai-agent' ),
 					array(
 						'status'     => 400,
-						'next_steps' => array( 'After the user confirms the status change, make a separate status-only sd-ai-agent/update-post call with confirm_status_change=true; keep title, content, and excerpt changes in the preview workflow.' ),
+						'next_steps' => array( 'Keep title, content, and excerpt edits separate and apply them through the preview workflow while the page remains published; after those edits are complete and the user confirms, make a status-only sd-ai-agent/update-post call with confirm_status_change=true.' ),
 					)
 				);
 			}
@@ -1673,7 +1676,9 @@ class PostAbilities {
 					'status'     => 400,
 					'next_steps' => $ignored_status_change
 						? array( 'After the user confirms the intentional status change, make a status-only sd-ai-agent/update-post call with confirm_status_change=true.' )
-						: array( 'Retry sd-ai-agent/update-post with at least one non-empty replacement field, or use the matching block-mutator ability for a focused block edit.' ),
+						: ( $status_already_current
+							? array( sprintf( 'The post already has status "%s"; the requested status is satisfied, so do not retry this status-only call.', $post->post_status ) )
+							: array( 'Retry sd-ai-agent/update-post with at least one non-empty replacement field, or use the matching block-mutator ability for a focused block edit.' ) ),
 				)
 			);
 		}

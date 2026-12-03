@@ -490,10 +490,19 @@ class HumanApprovalGate {
 	 * @return array<string, mixed>
 	 */
 	private static function error_to_array( WP_Error $error ): array {
-		return [
+		$result     = [
 			'success' => false,
 			'code'    => $error->get_error_code(),
 			'message' => $error->get_error_message(),
 		];
+		$error_data = $error->get_error_data();
+		if ( is_array( $error_data ) && isset( $error_data['next_steps'] ) && is_array( $error_data['next_steps'] ) ) {
+			$next_steps = array_values( array_filter( $error_data['next_steps'], 'is_string' ) );
+			if ( [] !== $next_steps ) {
+				$result['next_steps'] = $next_steps;
+			}
+		}
+
+		return $result;
 	}
 }

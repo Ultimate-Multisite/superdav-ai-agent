@@ -433,7 +433,7 @@ final class WooCommerceAbilities {
 							__( 'WooCommerce is no longer active for the approved target site.', 'superdav-ai-agent' ),
 							[
 								'status'     => 409,
-								'next_steps' => [ sprintf( 'Run sd-ai-agent/commerce-inspect in approved target site %d context to refresh its prerequisites, then create and approve a new plan with sd-ai-agent/commerce-plan; do not retry the stale approved plan.', $target_blog_id ) ],
+								'next_steps' => [ sprintf( 'Have WooCommerce activated on approved target site %d, run sd-ai-agent/commerce-inspect in that site context to refresh its prerequisites, then create and approve a new plan with sd-ai-agent/commerce-plan; do not retry the stale approved plan.', $target_blog_id ) ],
 							]
 							);
 					}

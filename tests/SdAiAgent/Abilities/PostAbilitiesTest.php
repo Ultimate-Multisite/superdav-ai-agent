@@ -649,6 +649,15 @@ class PostAbilitiesTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'status-only', $status_only->get_error_data()['next_steps'][0] );
 		$this->assertStringContainsString( 'confirm_status_change=true', $status_only->get_error_data()['next_steps'][0] );
 
+		$already_current = PostAbilities::handle_update_post(
+			[
+				'post_id' => $post_id,
+				'status'  => 'publish',
+			]
+		);
+		$this->assertWPError( $already_current );
+		$this->assertStringContainsString( 'already has status "publish"', $already_current->get_error_data()['next_steps'][0] );
+
 		$updated = PostAbilities::handle_update_post(
 			[
 				'post_id'              => $post_id,
@@ -705,6 +714,7 @@ class PostAbilitiesTest extends WP_UnitTestCase {
 		$this->assertWPError( $result );
 		$this->assertSame( 'sd_ai_agent_status_change_confirmation_required', $result->get_error_code() );
 		$this->assertStringContainsString( 'status-only', $result->get_error_data()['next_steps'][0] );
+		$this->assertStringContainsString( 'while the page remains published', $result->get_error_data()['next_steps'][0] );
 		$this->assertSame( 'publish', get_post_status( $post_id ) );
 	}
 

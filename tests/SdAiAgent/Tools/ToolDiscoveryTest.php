@@ -1170,6 +1170,7 @@ class ToolDiscoveryTest extends WP_UnitTestCase {
 				'label'               => 'Error Guidance',
 				'description'         => 'Returns an error with explicit recovery guidance.',
 				'category'            => 'third-party',
+				'input_schema'        => [ 'type' => 'object' ],
 				'execute_callback'    => static function (): \WP_Error {
 					return new \WP_Error(
 						'test_prerequisite_missing',

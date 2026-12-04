@@ -1722,7 +1722,7 @@ class CustomerAgentRuntimeService implements CustomerAgentRuntimeInterface {
 		);
 
 		if ( 'complete' === $status ) {
-			$dto['reply'] = JobErrorSanitizer::sanitize( (string) ( $payload['reply'] ?? '' ), self::MAX_REPLY_LENGTH );
+			$dto['reply'] = JobErrorSanitizer::sanitize_reply( (string) ( $payload['reply'] ?? '' ), self::MAX_REPLY_LENGTH );
 			$handoff      = $this->normalise_handoff( $payload['handoff'] ?? null );
 			if ( null !== $handoff ) {
 				$dto['handoff'] = $handoff;
@@ -1758,7 +1758,12 @@ class CustomerAgentRuntimeService implements CustomerAgentRuntimeInterface {
 	private function normalise_customer_response( array $result ): array {
 		$reply   = (string) ( $result['reply'] ?? '' );
 		$handoff = $this->normalise_handoff( $result['handoff'] ?? null );
-		$decoded = json_decode( trim( $reply ), true );
+		// Models often wrap the structured response in a ```json fence.
+		$candidate = trim( $reply );
+		if ( 1 === preg_match( '/^```[A-Za-z0-9_-]*\s*\n?(.*?)\s*```$/s', $candidate, $fence ) ) {
+			$candidate = trim( $fence[1] );
+		}
+		$decoded = json_decode( $candidate, true );
 
 		if ( is_array( $decoded ) && isset( $decoded['display_text'] ) && is_string( $decoded['display_text'] ) ) {
 			$reply = $decoded['display_text'];
@@ -1771,7 +1776,7 @@ class CustomerAgentRuntimeService implements CustomerAgentRuntimeInterface {
 		}
 
 		return array(
-			'reply'   => JobErrorSanitizer::sanitize( $reply, self::MAX_REPLY_LENGTH ),
+			'reply'   => JobErrorSanitizer::sanitize_reply( $reply, self::MAX_REPLY_LENGTH ),
 			'handoff' => $handoff,
 		);
 	}

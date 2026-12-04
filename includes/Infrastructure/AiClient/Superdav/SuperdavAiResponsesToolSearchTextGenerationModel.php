@@ -134,7 +134,18 @@ final class SuperdavAiResponsesToolSearchTextGenerationModel extends AbstractApi
 				}
 			}
 
+			SuperdavAiTextGenerationModel::clear_context_limit_error();
 			$response = $this->send_responses_request( $params );
+			if ( SuperdavAiProvider::PROVIDER_CAPACITY_UNAVAILABLE_CODE === $this->response_error_code( $response ) ) {
+				// The native provider is out of capacity. Rebuild this turn from provider-neutral
+				// SDK history; the service may serve it from another provider at the same tier.
+				// Native state is not acknowledged, so it never mixes with another provider's output.
+				$cursor->clear();
+				return $this->generate_chat_completions_fallback( $prompt );
+			}
+			if ( ! $response->isSuccessful() ) {
+				SuperdavAiTextGenerationModel::capture_context_limit_error( $response );
+			}
 			ResponseUtil::throwIfNotSuccessful( $response );
 
 			$result = $this->parse_response_to_generative_ai_result( $response );
@@ -240,8 +251,13 @@ final class SuperdavAiResponsesToolSearchTextGenerationModel extends AbstractApi
 	 * @return Request
 	 */
 	protected function createRequest( HttpMethodEnum $method, string $path, array $headers = array(), mixed $data = null ): Request {
-		$endpoint        = trim( (string) strtok( $path, '?' ), '/' );
-		$request_headers = 'responses' === $endpoint || str_starts_with( $endpoint, 'responses/' )
+		$endpoint     = trim( (string) strtok( $path, '?' ), '/' );
+		$is_responses = 'responses' === $endpoint || str_starts_with( $endpoint, 'responses/' );
+		if ( $is_responses ) {
+			// This client can rebuild a turn portably, so native state may stay on its provider.
+			$headers[ SuperdavAiProvider::CLIENT_CAPABILITIES_HEADER ] = SuperdavAiProvider::CLIENT_CAPABILITIES;
+		}
+		$request_headers = $is_responses
 			? SuperdavAiProvider::with_managed_chat_attribution( $headers )
 			: SuperdavAiProvider::with_session_attribution( $headers );
 
@@ -563,8 +579,38 @@ final class SuperdavAiResponsesToolSearchTextGenerationModel extends AbstractApi
 			'type'      => 'function_call',
 			'call_id'   => $call->getId() ?? 'unknown',
 			'name'      => $call->getName() ?? 'unknown',
-			'arguments' => $this->json_encode_for_api( $call->getArgs() ?? new \stdClass() ),
+			'arguments' => $this->function_call_arguments_json( $call->getArgs() ),
 		);
+	}
+
+	/**
+	 * Encode replayed function-call arguments as a JSON object.
+	 *
+	 * Decoded no-argument calls are empty PHP arrays, which `wp_json_encode()` turns
+	 * into `[]`. OpenAI tolerates that in history, but the managed service can fail a
+	 * conversation over to an Anthropic upstream, which rejects any `tool_use.input`
+	 * that is not an object. Function parameters are always object schemas.
+	 */
+	private function function_call_arguments_json( mixed $args ): string {
+		if ( null === $args || array() === $args || '' === $args ) {
+			return '{}';
+		}
+		if ( is_string( $args ) ) {
+			$decoded = json_decode( $args );
+			if ( $decoded instanceof \stdClass ) {
+				return $args;
+			}
+			$args = null === $decoded && 'null' !== trim( $args ) ? array( 'raw' => $args ) : $decoded;
+		}
+		if ( is_array( $args ) ) {
+			// A list cannot satisfy an object schema; keep its values under numeric keys.
+			return $this->json_encode_for_api( (object) $args );
+		}
+		if ( is_object( $args ) ) {
+			return $this->json_encode_for_api( $args );
+		}
+
+		return null === $args ? '{}' : $this->json_encode_for_api( array( 'value' => $args ) );
 	}
 
 	/**
@@ -783,13 +829,19 @@ final class SuperdavAiResponsesToolSearchTextGenerationModel extends AbstractApi
 		$candidate     = new Candidate( new ModelMessage( $parts ), $finish_reason );
 		$usage         = $this->parse_token_usage( is_array( $data['usage'] ?? null ) ? $data['usage'] : array() );
 
+		$additional_data = array( 'responses_output' => $output );
+		$context_data    = SuperdavAiTextGenerationModel::context_admission_data( $response );
+		if ( ! empty( $context_data ) ) {
+			$additional_data[ SuperdavAiTextGenerationModel::CONTEXT_ADMISSION_DATA_KEY ] = $context_data;
+		}
+
 		return new GenerativeAiResult(
 			isset( $data['id'] ) && is_string( $data['id'] ) ? $data['id'] : '',
 			array( $candidate ),
 			$usage,
 			$this->providerMetadata(),
 			$this->metadata(),
-			array( 'responses_output' => $output )
+			$additional_data
 		);
 	}
 

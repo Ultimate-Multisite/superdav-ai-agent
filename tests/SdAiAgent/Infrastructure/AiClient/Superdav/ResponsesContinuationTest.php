@@ -14,6 +14,7 @@ use SdAiAgent\Core\ProviderTraceLogger;
 use SdAiAgent\Infrastructure\AiClient\Superdav\ResponsesContinuation;
 use SdAiAgent\Infrastructure\AiClient\Superdav\SuperdavAiProvider;
 use SdAiAgent\Infrastructure\AiClient\Superdav\SuperdavAiResponsesToolSearchTextGenerationModel;
+use SdAiAgent\Infrastructure\AiClient\Superdav\SuperdavAiTextGenerationModel;
 use WordPress\AiClient\Messages\DTO\MessagePart;
 use WordPress\AiClient\Files\DTO\File;
 use WordPress\AiClient\Messages\DTO\UserMessage;
@@ -103,6 +104,73 @@ final class ResponsesContinuationTest extends WP_UnitTestCase {
 		$this->assertStringEndsWith( '/responses', $requests[2]->getUri() );
 	}
 
+	/** Native responses expose the managed gateway's actual admission metrics. */
+	public function test_response_admission_headers_are_exposed_as_additional_data(): void {
+		$requests = array();
+		$headers  = array(
+			'x-superdav-context-estimate-tokens'       => '50000',
+			'x-superdav-context-limit-tokens'          => '200000',
+			'x-superdav-output-reserve-tokens'         => '16384',
+			'x-superdav-input-token-bytes-per-token'   => '3',
+		);
+		$response = new Response(
+			200,
+			$headers,
+			wp_json_encode(
+				array(
+					'id'     => 'resp_context',
+					'status' => 'completed',
+					'output' => array(
+						array( 'type' => 'message', 'role' => 'assistant', 'content' => array( array( 'type' => 'output_text', 'text' => 'Found it.' ) ) ),
+					),
+				)
+			)
+		);
+
+		$result = $this->model( array( $response ), $requests )
+			->generateTextResult( array( new UserMessage( array( new MessagePart( 'Hello.' ) ) ) ) );
+
+		$this->assertSame(
+			array(
+				'context_estimate_tokens'     => 50000,
+				'context_limit_tokens'        => 200000,
+				'output_reserve_tokens'       => 16384,
+				'input_token_bytes_per_token' => 3,
+			),
+			$result->getAdditionalData()['superdav_context_admission'] ?? null
+		);
+	}
+
+	/** Max-token response bodies retain only the safe scalars needed for one retry. */
+	public function test_max_token_error_body_exposes_retry_admission_metrics(): void {
+		$response = new Response(
+			400,
+			array(),
+			wp_json_encode(
+				array(
+					'error' => array(
+						'code'                    => 'max_tokens_exceeded',
+						'context_estimate_tokens' => 190000,
+						'context_limit_tokens'    => 200000,
+						'output_reserve_tokens'   => 16384,
+					),
+				)
+			)
+		);
+
+		SuperdavAiTextGenerationModel::capture_context_limit_error( $response );
+
+		$this->assertSame(
+			array(
+				'context_estimate_tokens' => 190000,
+				'context_limit_tokens'    => 200000,
+				'output_reserve_tokens'   => 16384,
+			),
+			SuperdavAiTextGenerationModel::consume_context_limit_error()
+		);
+		$this->assertNull( SuperdavAiTextGenerationModel::consume_context_limit_error() );
+	}
+
 	/** A failed background job surfaces as a provider error and never advances the cursor. */
 	public function test_background_failure_surfaces_as_server_error(): void {
 		remove_filter( 'sd_ai_agent_responses_background_enabled', '__return_false' );
@@ -117,6 +185,45 @@ final class ResponsesContinuationTest extends WP_UnitTestCase {
 			$this->assertStringContainsString( 'Timed out.', $error->getMessage() );
 		}
 		$this->assertCount( 2, $requests );
+	}
+
+	/**
+	 * Native Responses advertise portable rebuilds; when the native provider is out of
+	 * capacity the turn is rebuilt from SDK history as Chat Completions and native state
+	 * is dropped so another provider's output never mixes into native replay.
+	 */
+	public function test_provider_capacity_rebuilds_the_turn_portably_and_drops_native_state(): void {
+		$requests = array();
+		$history  = array( new UserMessage( array( new MessagePart( 'Find the fixture.' ) ) ) );
+		$first    = $this->model( array( $this->tool_response() ), $requests )->generateTextResult( $history );
+		ConversationSerializer::append_assistant_message( $history, $first->toMessage() );
+		$history[] = new UserMessage( array( new MessagePart( new FunctionResponse( 'call_1', 'lookup', array( 'ok' => true ) ) ) ) );
+		$this->assertTrue( ( new ResponsesContinuation( 123, $this->owner ) )->has_snapshot() );
+
+		$capacity = new Response( 503, array(), wp_json_encode( array( 'error' => array( 'code' => 'provider_capacity_unavailable', 'type' => 'server_error', 'message' => 'At capacity.' ) ) ) );
+		$this->model( array( $capacity, $this->chat_response() ), $requests )->generateTextResult( $history );
+
+		$this->assertCount( 3, $requests );
+		$this->assertSame( 'provider-switch', $requests[0]->getHeaderAsString( SuperdavAiProvider::CLIENT_CAPABILITIES_HEADER ) );
+		$this->assertSame( 'provider-switch', $requests[1]->getHeaderAsString( SuperdavAiProvider::CLIENT_CAPABILITIES_HEADER ) );
+		$this->assertStringEndsWith( '/chat/completions', $requests[2]->getUri() );
+		$this->assertNull( $requests[2]->getHeaderAsString( SuperdavAiProvider::CLIENT_CAPABILITIES_HEADER ) );
+		$this->assertGreaterThanOrEqual( 3, count( $requests[2]->getData()['messages'] ) );
+		$this->assertFalse( ( new ResponsesContinuation( 123, $this->owner ) )->has_snapshot() );
+	}
+
+	/** A background job that fails for provider capacity is rebuilt portably as well. */
+	public function test_background_provider_capacity_failure_rebuilds_portably(): void {
+		remove_filter( 'sd_ai_agent_responses_background_enabled', '__return_false' );
+		$id       = 'resp_bg' . str_repeat( 'c3', 16 );
+		$requests = array();
+		$queued   = new Response( 200, array(), wp_json_encode( array( 'id' => $id, 'status' => 'queued', 'output' => array() ) ) );
+		$failed   = new Response( 200, array(), wp_json_encode( array( 'id' => $id, 'status' => 'failed', 'output' => array(), 'error' => array( 'code' => 'provider_capacity_unavailable', 'message' => 'At capacity.' ) ) ) );
+		$this->model( array( $queued, $failed, $this->chat_response() ), $requests )
+			->generateTextResult( array( new UserMessage( array( new MessagePart( 'Hello.' ) ) ) ) );
+
+		$this->assertCount( 3, $requests );
+		$this->assertStringEndsWith( '/chat/completions', $requests[2]->getUri() );
 	}
 
 	/** A fresh PHP object loads encrypted native history without storing plaintext. */

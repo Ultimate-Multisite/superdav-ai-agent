@@ -35,6 +35,7 @@ use SdAiAgent\Abilities\KnowledgeAbilities;
 use SdAiAgent\Core\ActiveJobFailureDiagnostic;
 use SdAiAgent\Core\AbilityFunctionResolver;
 use SdAiAgent\Core\AgentLoop;
+use SdAiAgent\Core\BudgetManager;
 use SdAiAgent\Core\ClientAbilityRouter;
 use SdAiAgent\Core\ConversationSerializer;
 use SdAiAgent\Core\ConversationTrimmer;
@@ -125,7 +126,11 @@ class ScriptedAgentLoop extends AgentLoop {
 		$history = $history_property->getValue( $this );
 		if ( is_array( $history ) ) {
 			/** @var Message[] $history */
-			$this->requestSizes[] = ConversationTrimmer::estimate_total_bytes( $history );
+			$request_bytes       = ConversationTrimmer::estimate_total_bytes( $history );
+			$this->requestSizes[] = $request_bytes;
+			$current_bytes        = new \ReflectionProperty( AgentLoop::class, 'current_provider_request_bytes' );
+			$current_bytes->setAccessible( true );
+			$current_bytes->setValue( $this, $request_bytes );
 		}
 
 		$result = array_shift( $this->scriptedResults );
@@ -167,6 +172,31 @@ final class ScriptedAbilityAgentLoop extends ScriptedAgentLoop {
 	protected function execute_abilities( Message $message ): Message {
 		$this->executedAbilityMessages[] = $message;
 		return $this->scriptedAbilityResponse;
+	}
+}
+
+/** Scripted loop that crosses the configured spend cap after its first provider call. */
+final class BudgetCappedScriptedAgentLoop extends ScriptedAgentLoop {
+
+	/** Raise the cached spend after the first provider response. */
+	protected function send_prompt( string $provider_id, string $model_id ): GenerativeAiResult|WP_Error {
+		$result = parent::send_prompt( $provider_id, $model_id );
+		if ( 1 === count( $this->requestSizes ) ) {
+			set_transient( BudgetManager::TRANSIENT_DAILY, 1.0, BudgetManager::CACHE_TTL );
+		}
+
+		return $result;
+	}
+
+	/** Return a deterministic tool response so the loop reaches another provider call. */
+	protected function execute_abilities( Message $message ): Message {
+		return new UserMessage(
+			array(
+				new MessagePart(
+					new FunctionResponse( 'budget-test-call', 'wpab__sd-ai-agent__ability-search', array( 'results' => array() ) )
+				),
+			)
+		);
 	}
 }
 
@@ -229,6 +259,7 @@ class AgentLoopTest extends WP_UnitTestCase {
 		delete_option( 'openai_compat_api_key' );
 		delete_option( SuperdavAiProvider::CREDENTIAL_OPTION );
 		delete_option( Settings::OPTION_NAME );
+		BudgetManager::invalidate_cache();
 		SuperdavJourneyBudgetContext::deactivate();
 		ProviderTraceLogger::clear_runtime_context();
 		remove_all_filters( 'sd_ai_agent_cloud_base_url' );
@@ -761,7 +792,7 @@ class AgentLoopTest extends WP_UnitTestCase {
 	}
 
 	/** Build a deterministic SDK result for scripted provider recovery tests. */
-	private function create_scripted_result( string $reply, ?FunctionCall $function_call = null ): GenerativeAiResult {
+	private function create_scripted_result( string $reply, ?FunctionCall $function_call = null, array $additional_data = array() ): GenerativeAiResult {
 		$provider_metadata = new ProviderMetadata(
 			'scripted-provider',
 			'Scripted Provider',
@@ -785,7 +816,8 @@ class AgentLoopTest extends WP_UnitTestCase {
 			array( $candidate ),
 			new TokenUsage( 10, 5, 15 ),
 			$provider_metadata,
-			$model_metadata
+			$model_metadata,
+			$additional_data
 		);
 	}
 
@@ -838,6 +870,86 @@ class AgentLoopTest extends WP_UnitTestCase {
 	// -------------------------------------------------------------------------
 	// run() — happy path
 	// -------------------------------------------------------------------------
+
+	/** A run that crosses the daily cap stops before its next provider call. */
+	public function test_run_rechecks_budget_before_each_provider_call(): void {
+		Settings::instance()->update(
+			array(
+				'budget_daily_cap'       => 1.0,
+				'budget_exceeded_action' => 'pause',
+			)
+		);
+		set_transient( BudgetManager::TRANSIENT_DAILY, 0.0, BudgetManager::CACHE_TTL );
+
+		$loop = new BudgetCappedScriptedAgentLoop(
+			'Inspect the site.',
+			array( 'sd-ai-agent/ability-search' ),
+			array(),
+			array( 'provider_id' => 'scripted-provider', 'model_id' => 'scripted-model' ),
+			array(
+				$this->create_scripted_result( '', new FunctionCall( 'budget-test-call', 'wpab__sd-ai-agent__ability-search', array( 'query' => 'site' ) ) ),
+				$this->create_scripted_result( 'This response must not be requested.' ),
+			)
+		);
+
+		$result = $loop->run();
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'sd_ai_agent_budget_daily_exceeded', $result->get_error_code() );
+		$this->assertCount( 1, $loop->requestSizes );
+	}
+
+	/** An empty-response follow-up is blocked when the first call reaches the cap. */
+	public function test_run_rechecks_budget_before_empty_response_followup(): void {
+		Settings::instance()->update(
+			array(
+				'budget_daily_cap'       => 1.0,
+				'budget_exceeded_action' => 'pause',
+			)
+		);
+		set_transient( BudgetManager::TRANSIENT_DAILY, 0.0, BudgetManager::CACHE_TTL );
+
+		$loop = new BudgetCappedScriptedAgentLoop(
+			'Inspect the site.',
+			array(),
+			array(),
+			array( 'provider_id' => 'scripted-provider', 'model_id' => 'scripted-model' ),
+			array( $this->create_scripted_result( '' ) )
+		);
+
+		$result = $loop->run();
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'sd_ai_agent_budget_daily_exceeded', $result->get_error_code() );
+		$this->assertCount( 1, $loop->requestSizes );
+	}
+
+	/** The final tool-limit fallback is blocked when the first call reaches the cap. */
+	public function test_run_rechecks_budget_before_tool_limit_fallback(): void {
+		Settings::instance()->update(
+			array(
+				'budget_daily_cap'       => 1.0,
+				'budget_exceeded_action' => 'pause',
+			)
+		);
+		set_transient( BudgetManager::TRANSIENT_DAILY, 0.0, BudgetManager::CACHE_TTL );
+
+		$loop = new BudgetCappedScriptedAgentLoop(
+			'Inspect the site.',
+			array( 'sd-ai-agent/ability-search' ),
+			array(),
+			array( 'provider_id' => 'scripted-provider', 'model_id' => 'scripted-model', 'max_iterations' => 1 ),
+			array(
+				$this->create_scripted_result( '', new FunctionCall( 'budget-test-call', 'wpab__sd-ai-agent__ability-search', array() ) ),
+			)
+		);
+
+		$result = $loop->run();
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'sd_ai_agent_budget_daily_exceeded', $result->get_error_code() );
+		$this->assertCount( 1, $loop->requestSizes );
+	}
 
 	/** Script only model decisions; execute the real discovery/bridge/database path. */
 	public function test_category_database_request_runs_read_only_check_before_scripted_report(): void {
@@ -2593,6 +2705,48 @@ class AgentLoopTest extends WP_UnitTestCase {
 		}
 	}
 
+	/** Gateway admission headers govern whether a following managed request compacts. */
+	public function test_gateway_context_estimate_controls_following_request_compaction(): void {
+		$run = function ( int $estimate ): ScriptedAbilityAgentLoop {
+			$history = array(
+				new UserMessage( array( new MessagePart( 'Inspect the site.' ) ) ),
+				new ModelMessage( array( new MessagePart( 'I will inspect it.' ) ) ),
+				new UserMessage( array( new MessagePart( str_repeat( 'Prior completed evidence. ', 11000 ) ) ) ),
+			);
+			$context = array(
+				'superdav_context_admission' => array(
+					'context_estimate_tokens'     => $estimate,
+					'context_limit_tokens'        => 200000,
+					'output_reserve_tokens'       => 16384,
+					'input_token_bytes_per_token' => 3,
+				),
+			);
+
+			$loop = new ScriptedAbilityAgentLoop(
+				'Continue.',
+				array( 'sd-ai-agent/ability-search' ),
+				$history,
+				array( 'provider_id' => 'sd-ai-agent-cloud', 'model_id' => 'superdav-chat-pro' ),
+				array(
+					$this->create_scripted_result( '', new FunctionCall( 'context-call', 'wpab__sd-ai-agent__ability-search', array( 'query' => 'site' ) ), $context ),
+					$this->create_scripted_result( 'Done.' ),
+				),
+				new UserMessage( array( new MessagePart( new FunctionResponse( 'context-call', 'wpab__sd-ai-agent__ability-search', array( 'results' => array() ) ) ) ) )
+			);
+			$loop->run();
+
+			return $loop;
+		};
+
+		$admitted = $run( 50000 );
+		$this->assertCount( 2, $admitted->requestSizes );
+		$this->assertGreaterThan( ConversationTrimmer::COMPACT_MAX_BYTES, $admitted->requestSizes[1] );
+
+		$compacted = $run( 180000 );
+		$this->assertCount( 2, $compacted->requestSizes );
+		$this->assertLessThanOrEqual( ConversationTrimmer::COMPACT_MAX_BYTES, $compacted->requestSizes[1] );
+	}
+
 	/** Compact a large discovery/list turn while retaining intent and product identities. */
 	public function test_managed_compaction_retains_coupon_intent_and_product_ids(): void {
 		$schema  = array( 'type' => 'object', 'properties' => array( 'details' => array( 'type' => 'string', 'description' => str_repeat( 'schema detail ', 1600 ) ) ) );
@@ -2666,6 +2820,43 @@ class AgentLoopTest extends WP_UnitTestCase {
 			static fn( array $entry ): bool => 'provider_payload_recovery' === ( $entry['type'] ?? '' )
 		);
 		$this->assertCount( 1, $recoveries );
+	}
+
+	/** A managed max-token rejection reduces the retry by the exact overage plus headroom. */
+	public function test_managed_max_tokens_rejection_uses_reported_overage_for_retry(): void {
+		$message      = str_repeat( 'Current managed request evidence. ', 4000 );
+		$request_size = ConversationTrimmer::estimate_total_bytes( array( new UserMessage( array( new MessagePart( $message ) ) ) ) );
+		$overage      = 190000 - ( 200000 - 16384 );
+		$reduction    = (int) ceil( $overage * 1.05 ) * 3;
+		$loop         = new ScriptedAgentLoop(
+			$message,
+			array(),
+			array(),
+			array( 'provider_id' => 'sd-ai-agent-cloud', 'model_id' => 'superdav-chat-pro' ),
+			array(
+				new WP_Error(
+					'sd_ai_agent_provider_gateway_rejection',
+					'The request exceeded the managed context limit.',
+					array(
+						'status_code'                => 400,
+						'provider_error_code'        => 'max_tokens_exceeded',
+						'context_estimate_tokens'    => 190000,
+						'context_limit_tokens'       => 200000,
+						'output_reserve_tokens'      => 16384,
+						'request_bytes'              => $request_size + 1000,
+						'request_size_source'        => 'complete_envelope',
+					)
+				),
+				$this->create_scripted_result( 'Recovered from the exact overage.' ),
+			)
+		);
+
+		$result = $loop->run();
+
+		$this->assertIsArray( $result );
+		$this->assertCount( 2, $loop->requestSizes );
+		$this->assertLessThanOrEqual( $loop->requestSizes[0] - $reduction, $loop->requestSizes[1] );
+		$this->assertSame( 'Recovered from the exact overage.', $result['reply'] );
 	}
 
 	/** A failed measured local retry must not request another compaction loop. */
@@ -3544,19 +3735,20 @@ class AgentLoopTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Test the Advanced companion guidance gives administrators the manual installation path.
+	 * Test the Advanced companion guidance sends administrators to the one-click sdaiagent.com install.
 	 */
-	public function test_advanced_companion_guidance_explains_manual_installation(): void {
+	public function test_advanced_companion_guidance_explains_one_click_installation(): void {
 		$builder     = new SystemInstructionBuilder();
 		$guidance    = SystemInstructionBuilder::build_advanced_companion_section();
 		$instruction = $builder->build( array() );
 
 		$this->assertStringContainsString( 'sd_ai_agent_advanced_plugin_required', $guidance );
-		$this->assertStringContainsString( 'latest SD AI Agent GitHub release', $guidance );
-		$this->assertStringContainsString( 'Upload Plugin', $guidance );
+		$this->assertStringContainsString( 'Install and Activate the SD AI Agent Advanced plugin', $guidance );
+		$this->assertStringContainsString( 'Do not point users to GitHub releases', $guidance );
+		$this->assertStringNotContainsString( 'Upload Plugin', $guidance );
 		$this->assertStringContainsString( 'Do not attempt to download, install, activate, or update', $guidance );
 		$this->assertStringContainsString( 'sd_ai_agent_advanced_plugin_required', $instruction );
-		$this->assertStringContainsString( 'latest SD AI Agent GitHub release', $instruction );
+		$this->assertStringContainsString( 'Install and Activate the SD AI Agent Advanced plugin', $instruction );
 	}
 
 	/**

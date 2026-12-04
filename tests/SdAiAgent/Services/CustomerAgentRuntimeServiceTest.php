@@ -579,6 +579,37 @@ class CustomerAgentRuntimeServiceTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( '/var/www', $status['handoff']['reason'] );
 	}
 
+	/** A fenced JSON reply is decoded, keeps links and paragraphs, and still signals the handoff. */
+	public function test_fenced_structured_reply_keeps_formatting_and_handoff(): void {
+		$structured = wp_json_encode(
+			array(
+				'display_text' => "See [Docs](https://example.com/docs/addons) for details.\n\nA person will help next.",
+				'handoff'      => array(
+					'intent' => 'insufficient_evidence',
+					'reason' => 'No matching documentation.',
+				),
+			)
+		);
+		$service    = new CustomerAgentRuntimeService(
+			static function () use ( $structured ): array {
+				return array(
+					'reply'       => "```json\n" . $structured . "\n```",
+					'history'     => array(),
+					'token_usage' => array(),
+				);
+			}
+		);
+
+		$job = $service->enqueue_turn( self::INTEGRATION, 'customer-session-fenced', 'message-fenced', 'Help me order.' );
+		$this->assertNotInstanceOf( WP_Error::class, $job );
+		$service->process_job( $job['job_id'] );
+
+		$status = $service->inspect_job( self::INTEGRATION, 'customer-session-fenced', $job['job_id'] );
+		$this->assertNotInstanceOf( WP_Error::class, $status );
+		$this->assertSame( "See [Docs](https://example.com/docs/addons) for details.\n\nA person will help next.", $status['reply'] );
+		$this->assertSame( 'insufficient_evidence', $status['handoff']['intent'] );
+	}
+
 	/** Unusable structured model output must not be exposed as raw JSON. */
 	public function test_malformed_structured_reply_uses_a_customer_safe_fallback(): void {
 		$service = new CustomerAgentRuntimeService(

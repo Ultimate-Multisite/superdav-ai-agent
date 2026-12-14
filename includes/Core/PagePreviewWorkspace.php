@@ -33,6 +33,9 @@ final class PagePreviewWorkspace {
 
 	private const CONTEXT_LOCK_PREFIX = 'sd_ai_agent_page_preview_scope_';
 
+	/** Seconds to wait for another request's preview mutation on the same page. */
+	private const PAGE_LOCK_TIMEOUT = 5;
+
 	private static string $profile = PageCompletionGate::PROFILE_OFF;
 
 	private static int $session_id = 0;
@@ -205,6 +208,26 @@ final class PagePreviewWorkspace {
 	 * @return array<string,mixed>|WP_Error|null
 	 */
 	public static function stage_fields( int $post_id, array $fields, ?int $featured_image_id = null, array $affected_fields = array() ): array|WP_Error|null {
+		// Adoption rewrites the autosave's owning context; serialize it with
+		// commit and discard so an ownership check cannot go stale before the
+		// write or delete that depends on it.
+		return self::with_page_lock(
+			$post_id,
+			static fn() => self::stage_fields_locked( $post_id, $fields, $featured_image_id, $affected_fields )
+		);
+	}
+
+	/**
+	 * Stage fields while holding the page preview lock.
+	 *
+	 * @param int                  $post_id          Published parent page ID.
+	 * @param array<string,string> $fields           post_title/content/excerpt replacements.
+	 * @param int|null             $featured_image_id Effective featured-media ID, null to preserve.
+	 * @param array                $affected_fields  Accumulated transport field names.
+	 * @phpstan-param list<string> $affected_fields
+	 * @return array<string,mixed>|WP_Error|null
+	 */
+	private static function stage_fields_locked( int $post_id, array $fields, ?int $featured_image_id, array $affected_fields ): array|WP_Error|null {
 		$parent = get_post( $post_id );
 		if ( ! ( $parent instanceof WP_Post ) || ! self::governs( $parent ) ) {
 			return null;
@@ -406,6 +429,20 @@ final class PagePreviewWorkspace {
 	 * @return array<string,mixed>|WP_Error
 	 */
 	public static function commit( array $target ): array|WP_Error {
+		$post_id = (int) ( $target['post_id'] ?? 0 );
+		return self::with_page_lock(
+			$post_id,
+			static fn() => self::commit_locked( $target )
+		);
+	}
+
+	/**
+	 * Commit one validated preview while holding the page preview lock.
+	 *
+	 * @param array<string,mixed> $target Gate-owned preview target.
+	 * @return array<string,mixed>|WP_Error
+	 */
+	private static function commit_locked( array $target ): array|WP_Error {
 		$workspace = self::verified_workspace( $target );
 		if ( is_wp_error( $workspace ) ) {
 			return $workspace;
@@ -464,6 +501,14 @@ final class PagePreviewWorkspace {
 
 	/** Discard a plugin-owned preview without touching the published parent. */
 	public static function discard( int $post_id, string $workspace_id = '' ): bool|WP_Error {
+		return self::with_page_lock(
+			$post_id,
+			static fn() => self::discard_locked( $post_id, $workspace_id )
+		);
+	}
+
+	/** Discard a plugin-owned preview while holding the page preview lock. */
+	private static function discard_locked( int $post_id, string $workspace_id ): bool|WP_Error {
 		$workspace = self::load_owned_workspace( $post_id, true );
 		if ( is_wp_error( $workspace ) ) {
 			return $workspace;
@@ -490,6 +535,41 @@ final class PagePreviewWorkspace {
 			self::release_context_scope( $post_id );
 		}
 		return $deleted;
+	}
+
+	/**
+	 * Run a preview mutation while holding a site/page-scoped MySQL advisory lock.
+	 *
+	 * Adoption, commit and discard each read the autosave's owning context and
+	 * then write or delete based on it. The lock makes that check and the
+	 * dependent mutation one serialized step per page across requests.
+	 *
+	 * @template T
+	 * @param int          $post_id  Published parent page ID.
+	 * @param callable():T $callback Mutation to run under the lock.
+	 * @return T|WP_Error
+	 */
+	private static function with_page_lock( int $post_id, callable $callback ): mixed {
+		global $wpdb;
+		/** @var \wpdb $wpdb */
+
+		$lock_name = 'sdai_pv_' . substr( hash( 'sha256', get_current_blog_id() . '|' . $post_id ), 0, 48 );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- MySQL advisory locking serializes preview adoption, commit and discard across requests.
+		$acquired = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock_name, self::PAGE_LOCK_TIMEOUT ) );
+		if ( 1 !== (int) $acquired ) {
+			return new WP_Error(
+				'sd_ai_agent_preview_busy',
+				__( 'Another agent run is changing this page preview. Retry shortly.', 'superdav-ai-agent' ),
+				array( 'status' => 409 )
+			);
+		}
+
+		try {
+			return $callback();
+		} finally {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Releases the advisory lock acquired immediately above.
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name ) );
+		}
 	}
 
 	/**

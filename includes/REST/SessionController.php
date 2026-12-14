@@ -3171,6 +3171,9 @@ final class SessionController {
 				'anonymous_allowed_collections' => $options['anonymous_allowed_collections'] ?? array(),
 				'anonymous_policy_active'       => ! empty( $options['anonymous_policy_active'] ),
 				'exit_reason'                   => (string) $error->get_error_code(),
+				// Keep the provider-outage counter so the next resume can stop
+				// after PROVIDER_RECOVERY_MAX_FAILURES instead of resetting to 0.
+				'consecutive_provider_failures' => max( 0, (int) ( $error_data['consecutive_provider_failures'] ?? 0 ) ),
 			)
 		);
 

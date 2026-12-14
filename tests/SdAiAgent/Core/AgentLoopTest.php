@@ -1590,6 +1590,10 @@ class AgentLoopTest extends WP_UnitTestCase {
 		$this->assertSame( ActiveJobFailureDiagnostic::REASON_PROVIDER_RECOVERY_EXHAUSTED, ActiveJobFailureDiagnostic::reason_from_error( $result ) );
 		$this->assertNull( Database::load_and_clear_paused_state( $session_id ) );
 		$this->assertSame( 1, $call_count );
+		// The post-loop recovery writer reads the counter from the error data.
+		$data = $result->get_error_data();
+		$this->assertIsArray( $data );
+		$this->assertSame( 3, $data['consecutive_provider_failures'] );
 	}
 
 	public function test_provider_failure_context_preserves_only_safe_error_classification(): void {

@@ -3969,12 +3969,15 @@ PROMPT;
 			$this->with_result_logs(
 				array_merge(
 					[
-						'tool_calls'                  => $this->tool_call_log,
-						'token_usage'                 => $this->token_usage,
-						'iterations_used'             => $this->iterations_used,
-						'history'                     => $serialized_history,
-						'elapsed_seconds'             => $elapsed_seconds,
-						'provider_recovery_exhausted' => $recovery_exhausted,
+						'tool_calls'                    => $this->tool_call_log,
+						'token_usage'                   => $this->token_usage,
+						'iterations_used'               => $this->iterations_used,
+						'history'                       => $serialized_history,
+						'elapsed_seconds'               => $elapsed_seconds,
+						'provider_recovery_exhausted'   => $recovery_exhausted,
+						// Carried so the post-loop recovery writer keeps the
+						// counter when it replaces the saved paused state.
+						'consecutive_provider_failures' => $consecutive_failures,
 					],
 					$this->provider_failure_context( $error, $status_code, $provider_id, $model_id, $attempts )
 				)

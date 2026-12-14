@@ -378,13 +378,31 @@ final class PagePreviewWorkspace {
 		// Keep this idempotent write for WordPress implementations that suppress
 		// the normal post-insertion hook while creating autosave revisions.
 		update_metadata( 'post', (int) $autosave_id, self::META_KEY, $metadata );
+
+		// Read back from the database, not the request cache: update_metadata()
+		// returns false for unchanged values too, so its result cannot prove the
+		// ownership record was written.
+		wp_cache_delete( (int) $autosave_id, 'post_meta' );
 		$persisted_metadata = get_metadata( 'post', (int) $autosave_id, self::META_KEY, true );
-		if (
-			is_array( $persisted_metadata )
+		$persisted          = is_array( $persisted_metadata )
 			&& self::context_id() === (string) ( $persisted_metadata['context_id'] ?? '' )
-			&& '' !== $former_context_id
-			&& $former_context_id !== self::context_id()
-		) {
+			&& (int) $metadata['generation'] === (int) ( $persisted_metadata['generation'] ?? 0 )
+			&& (string) $metadata['working_hash'] === (string) ( $persisted_metadata['working_hash'] ?? '' );
+		if ( ! $persisted ) {
+			// The autosave content may already hold the new text while ownership
+			// still names the former context. Report failure instead of a
+			// descriptor that commit/discard would reject; restaging adopts the
+			// autosave again and rewrites both content and ownership.
+			if ( ! ( $autosave instanceof WP_Post ) || $former_context_id !== self::context_id() ) {
+				self::release_context_scope( $post_id );
+			}
+			return new WP_Error(
+				'sd_ai_agent_preview_ownership_write_failed',
+				__( 'WordPress saved the page preview but could not record which agent run owns it. Stage the change again.', 'superdav-ai-agent' ),
+				array( 'status' => 500 )
+			);
+		}
+		if ( '' !== $former_context_id && $former_context_id !== self::context_id() ) {
 			self::release_context_scope_for( $post_id, $former_context_id );
 		}
 
@@ -565,10 +583,28 @@ final class PagePreviewWorkspace {
 		}
 
 		try {
+			// Another process may have adopted or replaced the autosave while we
+			// waited; drop request-local post/meta cache so checks see it.
+			self::refresh_preview_cache( $post_id );
 			return $callback();
 		} finally {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Releases the advisory lock acquired immediately above.
 			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name ) );
+		}
+	}
+
+	/** Drop cached parent, autosave and ownership records for one page. */
+	private static function refresh_preview_cache( int $post_id ): void {
+		if ( $post_id <= 0 ) {
+			return;
+		}
+		clean_post_cache( $post_id );
+		// clean_post_cache() above bumps the posts last_changed key, so the
+		// WP_Query inside wp_get_post_autosave() bypasses its query cache.
+		$autosave = wp_get_post_autosave( $post_id, get_current_user_id() );
+		if ( $autosave instanceof WP_Post ) {
+			clean_post_cache( $autosave->ID );
+			wp_cache_delete( $autosave->ID, 'post_meta' );
 		}
 	}
 

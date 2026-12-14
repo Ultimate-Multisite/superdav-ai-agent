@@ -15,7 +15,14 @@ name: Worker Model Allowlist
 # fires when an aidevops signature is present.
 
 on:
-  pull_request_target:
+  # `pull_request`, not `pull_request_target`: GitHub blocks
+  # `pull_request_target` on public repositories by default (enforced from
+  # 2 Dec 2026), which left this required check unable to start. The job only
+  # reads the PR body from the event payload and needs no secrets or write
+  # token. Trade-off: a fork PR runs its own copy of this file, so fork PRs
+  # rely on maintainer review rather than this gate; aidevops worker PRs are
+  # same-repository branches and run the base copy unchanged.
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 concurrency:

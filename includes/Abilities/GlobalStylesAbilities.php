@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace SdAiAgent\Abilities;
 
+use SdAiAgent\Core\SiteSwitcher;
 use SdAiAgent\Services\GlobalStylesService;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -278,7 +279,7 @@ class GlobalStylesAbilities {
 		$block    = isset( $input['block'] ) && is_string( $input['block'] ) ? $input['block'] : '';
 		$site_url = $input['site_url'] ?? '';
 
-		$switched = self::maybe_switch_blog( $site_url );
+		$switched = self::maybe_switch_blog( (string) $site_url, 'sd-ai-agent/get-global-styles' );
 		if ( is_wp_error( $switched ) ) {
 			return $switched;
 		}
@@ -368,7 +369,7 @@ class GlobalStylesAbilities {
 			return new \WP_Error( 'missing_input', 'Either styles or settings is required.' );
 		}
 
-		$switched = self::maybe_switch_blog( $site_url );
+		$switched = self::maybe_switch_blog( (string) $site_url, 'sd-ai-agent/update-global-styles' );
 		if ( is_wp_error( $switched ) ) {
 			return $switched;
 		}
@@ -407,7 +408,7 @@ class GlobalStylesAbilities {
 	public static function handle_get_theme_json( array $input ) {
 		$site_url = $input['site_url'] ?? '';
 
-		$switched = self::maybe_switch_blog( $site_url );
+		$switched = self::maybe_switch_blog( (string) $site_url, 'sd-ai-agent/get-theme-json' );
 		if ( is_wp_error( $switched ) ) {
 			return $switched;
 		}
@@ -456,7 +457,7 @@ class GlobalStylesAbilities {
 	public static function handle_reset_global_styles( array $input ) {
 		$site_url = $input['site_url'] ?? '';
 
-		$switched = self::maybe_switch_blog( $site_url );
+		$switched = self::maybe_switch_blog( (string) $site_url, 'sd-ai-agent/reset-global-styles' );
 		if ( is_wp_error( $switched ) ) {
 			return $switched;
 		}
@@ -524,34 +525,14 @@ class GlobalStylesAbilities {
 	// ─── Private helpers ──────────────────────────────────────────
 
 	/**
-	 * Switch to a subsite by URL if multisite is active.
+	 * Switch to a subsite by URL when the current user may run the ability there.
 	 *
-	 * @param string $site_url Subsite URL to switch to.
-	 * @return bool|\WP_Error True if switched, false if no switch needed, WP_Error on failure.
+	 * @param string $site_url   Subsite URL to switch to.
+	 * @param string $ability_id Ability whose capability gate must pass on the target site.
+	 * @return bool|\WP_Error True if switched, false if no switch needed, WP_Error when denied.
 	 */
-	private static function maybe_switch_blog( string $site_url ) {
-		if ( empty( $site_url ) || ! is_multisite() ) {
-			return false;
-		}
-
-		$blog_id = get_blog_id_from_url(
-			// @phpstan-ignore-next-line
-			(string) ( wp_parse_url( $site_url, PHP_URL_HOST ) ?? '' ),
-			// @phpstan-ignore-next-line
-			(string) ( wp_parse_url( $site_url, PHP_URL_PATH ) ?: '/' )
-		);
-
-		if ( ! $blog_id ) {
-			// @phpstan-ignore-next-line
-			return new \WP_Error( 'site_not_found', "Could not find a site matching URL: {$site_url}" );
-		}
-
-		if ( $blog_id !== get_current_blog_id() ) {
-			switch_to_blog( $blog_id );
-			return true;
-		}
-
-		return false;
+	private static function maybe_switch_blog( string $site_url, string $ability_id ) {
+		return SiteSwitcher::switch_for_ability( $site_url, $ability_id );
 	}
 
 	/**

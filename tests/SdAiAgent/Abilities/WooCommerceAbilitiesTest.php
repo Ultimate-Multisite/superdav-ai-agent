@@ -137,6 +137,7 @@ class WooCommerceAbilitiesTest extends WP_UnitTestCase {
 		$this->assertSame( 'requires_prerequisite', $result['status'] );
 		$this->assertSame( 'vendor_plugin_setting_unsupported', $result['prerequisites'][0]['code'] );
 		$this->assertStringContainsString( 'commerce-inspect', $result['prerequisites'][0]['next_steps'][0] );
+		$this->assertStringContainsString( 'requested plan target site context', $result['prerequisites'][0]['next_steps'][0] );
 		$this->assertArrayHasKey( 'next_steps', $result );
 		$this->assertTrue( rest_validate_value_from_schema( $result, wp_get_ability( 'sd-ai-agent/commerce-plan' )->get_output_schema(), 'output' ) );
 		$this->assertArrayNotHasKey( 'approval_request_id', $result );

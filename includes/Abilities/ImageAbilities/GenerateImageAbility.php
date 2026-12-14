@@ -372,6 +372,14 @@ class GenerateImageAbility extends \SdAiAgent\Abilities\AbstractAbility {
 		$timeout_filter = static fn (): int => self::IMAGE_REQUEST_TIMEOUT_SECONDS;
 		add_filter( 'wp_ai_client_default_request_timeout', $timeout_filter, 999 );
 		try {
+			if ( ! function_exists( 'wp_ai_client_prompt' ) ) {
+				return new WP_Error(
+					'ai_client_unavailable',
+					'wp_ai_client_prompt() is not available.',
+					array( 'next_steps' => array( 'Ensure the WordPress 7.0+ AI Client SDK is loaded so wp_ai_client_prompt() is available before calling sd-ai-agent/generate-image again.' ) )
+				);
+			}
+
 			if ( ! self::is_image_generation_supported() ) {
 				return new WP_Error(
 					'provider_unavailable',

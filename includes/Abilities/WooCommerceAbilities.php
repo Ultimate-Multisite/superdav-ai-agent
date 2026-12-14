@@ -874,7 +874,7 @@ final class WooCommerceAbilities {
 				__( 'The approved commerce plan contains an invalid operation list.', 'superdav-ai-agent' ),
 				[
 					'status'     => 409,
-					'next_steps' => [ 'Call sd-ai-agent/commerce-inspect, create a new plan with sd-ai-agent/commerce-plan, and obtain fresh approval; do not retry the invalid stored plan.' ],
+					'next_steps' => [ 'Run sd-ai-agent/commerce-inspect in the approved plan target site context, create a new plan with sd-ai-agent/commerce-plan, and obtain fresh approval; do not retry the invalid stored plan.' ],
 				]
 				);
 		}
@@ -887,7 +887,7 @@ final class WooCommerceAbilities {
 				__( 'The approved commerce plan contains an invalid operation.', 'superdav-ai-agent' ),
 				[
 					'status'     => 409,
-					'next_steps' => [ 'Call sd-ai-agent/commerce-inspect, create a new plan with sd-ai-agent/commerce-plan, and obtain fresh approval; do not retry the invalid stored plan.' ],
+					'next_steps' => [ 'Run sd-ai-agent/commerce-inspect in the approved plan target site context, create a new plan with sd-ai-agent/commerce-plan, and obtain fresh approval; do not retry the invalid stored plan.' ],
 				]
 				);
 		}
@@ -898,7 +898,7 @@ final class WooCommerceAbilities {
 				__( 'The approved commerce plan was not stored in its reviewed form.', 'superdav-ai-agent' ),
 				[
 					'status'     => 409,
-					'next_steps' => [ 'Call sd-ai-agent/commerce-inspect, create a new plan with sd-ai-agent/commerce-plan, and obtain fresh approval; do not retry the invalid stored plan.' ],
+					'next_steps' => [ 'Run sd-ai-agent/commerce-inspect in the approved plan target site context, create a new plan with sd-ai-agent/commerce-plan, and obtain fresh approval; do not retry the invalid stored plan.' ],
 				]
 				);
 		}
@@ -1216,7 +1216,7 @@ final class WooCommerceAbilities {
 			'requested_setting_key' => sanitize_key( $setting_key ),
 			'active_vendor_plugins' => $active_vendors,
 			'message'               => __( 'This setting is not a verified built-in commerce setting. Install or enable the required vendor module, then use a dedicated typed vendor ability; this plan will not write an unknown option.', 'superdav-ai-agent' ),
-			'next_steps'            => [ 'Call sd-ai-agent/commerce-inspect to review supported_setting_keys and vendor_plugins, then create a replacement plan without unsupported vendor settings or use a dedicated typed vendor ability.' ],
+			'next_steps'            => [ 'Run sd-ai-agent/commerce-inspect in the requested plan target site context to review supported_setting_keys and vendor_plugins, then create a replacement plan without unsupported vendor settings or use a dedicated typed vendor ability.' ],
 		];
 	}
 

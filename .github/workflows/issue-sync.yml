@@ -7,7 +7,12 @@ on:
       - 'TODO.md'
       - 'todo/PLANS.md'
       - 'todo/tasks/**'
-  pull_request_target:
+  # `pull_request`, not `pull_request_target`: GitHub blocks
+  # `pull_request_target` on public repositories by default (enforced from
+  # 2 Dec 2026). Same-repository PRs still receive the job-level write
+  # permissions below; fork PRs get a read-only token, and the jobs degrade
+  # gracefully (warnings) when a write is refused.
+  pull_request:
     branches: [main]
     types: [closed, opened, edited]
   issues:
@@ -280,7 +285,7 @@ jobs:
   # hygiene treatment — previously only the TODO.md push path ran issue-sync.
   sync-on-pr-merge:
     name: Sync Issue Hygiene on PR Merge
-    if: github.event_name == 'pull_request_target' && github.event.pull_request.merged == true
+    if: github.event_name == 'pull_request' && github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
@@ -292,8 +297,7 @@ jobs:
       pull-requests: write
 
     steps:
-      # Security: This job uses pull_request_target to get write permissions for
-      # fork PRs. It only checks out ref:main (base branch), never fork code.
+      # Security: It only checks out ref:main (base branch), never PR head code.
       # Event metadata (PR title, body, number) is used for issue hygiene only.
       - name: Extract task ID and collect linked issues
         id: extract
@@ -467,18 +471,17 @@ jobs:
 
   # =========================================================================
   # t1339: Apply conventional-commit labels to PRs
-  # t3851: Fixed — uses pull_request_target for fork PR write permissions
   # t3862: Added GH#NNNN: prefix stripping, graceful permission failure
   # =========================================================================
   # Parses the PR title prefix (feat:, fix:, docs:, etc.) and applies
   # the corresponding GitHub label. Runs on PR open and title edit.
-  # Uses pull_request_target (not pull_request) so the GITHUB_TOKEN has
-  # write access even for PRs from forks.
+  # Fork PRs get a read-only token under `pull_request`; labelling then
+  # fails gracefully and a maintainer can label manually.
   # Strips task ID prefixes (t1234:, GH#1234:) before extracting the type.
   label-pr:
     name: Label PR from Conventional Commit
     if: >-
-      github.event_name == 'pull_request_target' &&
+      github.event_name == 'pull_request' &&
       github.event.pull_request.merged != true &&
       (github.event.action == 'opened' || github.event.action == 'edited')
     runs-on: ubuntu-latest
@@ -489,8 +492,7 @@ jobs:
       pull-requests: write
 
     steps:
-      # Security: This job uses pull_request_target to get write permissions for
-      # fork PRs. It ONLY reads event metadata (PR title, number) — it never
+      # Security: It ONLY reads event metadata (PR title, number) — it never
       # checks out or executes code from the PR head branch.
       - name: Apply label from PR title prefix
         env:
@@ -537,7 +539,7 @@ jobs:
             # Create label if it doesn't exist (idempotent)
             gh label create "$LABEL" --repo "$REPO" --force 2>/dev/null || true
             # Apply label — graceful failure if token lacks write permissions
-            # (e.g., stale runs from before pull_request_target migration)
+            # (e.g., fork PRs, which receive a read-only token)
             if ! gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label "$LABEL" 2>&1; then
               echo "::warning::Could not apply label '$LABEL' to PR #$PR_NUMBER (insufficient permissions). Re-run this check to pick up the latest workflow permissions."
               exit 0
@@ -548,7 +550,7 @@ jobs:
   check-issue-link:
     name: Check PR-Issue Linkage
     if: >-
-      github.event_name == 'pull_request_target' &&
+      github.event_name == 'pull_request' &&
       github.event.pull_request.merged != true &&
       (github.event.action == 'opened' || github.event.action == 'edited')
     runs-on: ubuntu-latest
@@ -559,8 +561,7 @@ jobs:
       pull-requests: write
 
     steps:
-      # Security: This job uses pull_request_target to get write permissions for
-      # fork PRs. It ONLY reads event metadata (PR title, body, number) — it never
+      # Security: It ONLY reads event metadata (PR title, body, number) — it never
       # checks out or executes code from the PR head branch.
       - name: Check for issue reference in PR body
         env:

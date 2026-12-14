@@ -33,6 +33,9 @@ final class PagePreviewWorkspace {
 
 	private const CONTEXT_LOCK_PREFIX = 'sd_ai_agent_page_preview_scope_';
 
+	/** Seconds to wait for another request's preview mutation on the same page. */
+	private const PAGE_LOCK_TIMEOUT = 5;
+
 	private static string $profile = PageCompletionGate::PROFILE_OFF;
 
 	private static int $session_id = 0;
@@ -205,6 +208,26 @@ final class PagePreviewWorkspace {
 	 * @return array<string,mixed>|WP_Error|null
 	 */
 	public static function stage_fields( int $post_id, array $fields, ?int $featured_image_id = null, array $affected_fields = array() ): array|WP_Error|null {
+		// Adoption rewrites the autosave's owning context; serialize it with
+		// commit and discard so an ownership check cannot go stale before the
+		// write or delete that depends on it.
+		return self::with_page_lock(
+			$post_id,
+			static fn() => self::stage_fields_locked( $post_id, $fields, $featured_image_id, $affected_fields )
+		);
+	}
+
+	/**
+	 * Stage fields while holding the page preview lock.
+	 *
+	 * @param int                  $post_id          Published parent page ID.
+	 * @param array<string,string> $fields           post_title/content/excerpt replacements.
+	 * @param int|null             $featured_image_id Effective featured-media ID, null to preserve.
+	 * @param array                $affected_fields  Accumulated transport field names.
+	 * @phpstan-param list<string> $affected_fields
+	 * @return array<string,mixed>|WP_Error|null
+	 */
+	private static function stage_fields_locked( int $post_id, array $fields, ?int $featured_image_id, array $affected_fields ): array|WP_Error|null {
 		$parent = get_post( $post_id );
 		if ( ! ( $parent instanceof WP_Post ) || ! self::governs( $parent ) ) {
 			return null;
@@ -234,10 +257,12 @@ final class PagePreviewWorkspace {
 			if ( is_wp_error( $integrity ) ) {
 				return $integrity;
 			}
-			$metadata = $workspace['metadata'];
-			$autosave = $workspace['autosave'];
+			$metadata               = $workspace['metadata'];
+			$autosave               = $workspace['autosave'];
+			$former_context_id      = (string) ( $metadata['context_id'] ?? '' );
+			$metadata['context_id'] = self::context_id();
 		} else {
-			$metadata = array(
+			$metadata          = array(
 				'format_version'    => self::FORMAT_VERSION,
 				'workspace_id'      => wp_generate_uuid4(),
 				'context_id'        => self::context_id(),
@@ -250,7 +275,8 @@ final class PagePreviewWorkspace {
 				'fields'            => array(),
 				'created_at'        => time(),
 			);
-			$autosave = null;
+			$autosave          = null;
+			$former_context_id = '';
 		}
 
 		$title   = $autosave instanceof WP_Post ? $autosave->post_title : $parent->post_title;
@@ -333,13 +359,13 @@ final class PagePreviewWorkspace {
 			remove_action( 'wp_after_insert_post', $persist_ownership, 10 );
 		}
 		if ( is_wp_error( $autosave_id ) ) {
-			if ( ! ( $autosave instanceof WP_Post ) ) {
+			if ( ! ( $autosave instanceof WP_Post ) || $former_context_id !== self::context_id() ) {
 				self::release_context_scope( $post_id );
 			}
 			return $autosave_id;
 		}
 		if ( (int) $autosave_id <= 0 ) {
-			if ( ! ( $autosave instanceof WP_Post ) ) {
+			if ( ! ( $autosave instanceof WP_Post ) || $former_context_id !== self::context_id() ) {
 				self::release_context_scope( $post_id );
 			}
 			return new WP_Error(
@@ -352,6 +378,33 @@ final class PagePreviewWorkspace {
 		// Keep this idempotent write for WordPress implementations that suppress
 		// the normal post-insertion hook while creating autosave revisions.
 		update_metadata( 'post', (int) $autosave_id, self::META_KEY, $metadata );
+
+		// Read back from the database, not the request cache: update_metadata()
+		// returns false for unchanged values too, so its result cannot prove the
+		// ownership record was written.
+		wp_cache_delete( (int) $autosave_id, 'post_meta' );
+		$persisted_metadata = get_metadata( 'post', (int) $autosave_id, self::META_KEY, true );
+		$persisted          = is_array( $persisted_metadata )
+			&& self::context_id() === (string) ( $persisted_metadata['context_id'] ?? '' )
+			&& (int) $metadata['generation'] === (int) ( $persisted_metadata['generation'] ?? 0 )
+			&& (string) $metadata['working_hash'] === (string) ( $persisted_metadata['working_hash'] ?? '' );
+		if ( ! $persisted ) {
+			// The autosave content may already hold the new text while ownership
+			// still names the former context. Report failure instead of a
+			// descriptor that commit/discard would reject; restaging adopts the
+			// autosave again and rewrites both content and ownership.
+			if ( ! ( $autosave instanceof WP_Post ) || $former_context_id !== self::context_id() ) {
+				self::release_context_scope( $post_id );
+			}
+			return new WP_Error(
+				'sd_ai_agent_preview_ownership_write_failed',
+				__( 'WordPress saved the page preview but could not record which agent run owns it. Stage the change again.', 'superdav-ai-agent' ),
+				array( 'status' => 500 )
+			);
+		}
+		if ( '' !== $former_context_id && $former_context_id !== self::context_id() ) {
+			self::release_context_scope_for( $post_id, $former_context_id );
+		}
 
 		return self::build_descriptor( $parent, (int) $autosave_id, $metadata );
 	}
@@ -394,6 +447,20 @@ final class PagePreviewWorkspace {
 	 * @return array<string,mixed>|WP_Error
 	 */
 	public static function commit( array $target ): array|WP_Error {
+		$post_id = (int) ( $target['post_id'] ?? 0 );
+		return self::with_page_lock(
+			$post_id,
+			static fn() => self::commit_locked( $target )
+		);
+	}
+
+	/**
+	 * Commit one validated preview while holding the page preview lock.
+	 *
+	 * @param array<string,mixed> $target Gate-owned preview target.
+	 * @return array<string,mixed>|WP_Error
+	 */
+	private static function commit_locked( array $target ): array|WP_Error {
 		$workspace = self::verified_workspace( $target );
 		if ( is_wp_error( $workspace ) ) {
 			return $workspace;
@@ -452,6 +519,14 @@ final class PagePreviewWorkspace {
 
 	/** Discard a plugin-owned preview without touching the published parent. */
 	public static function discard( int $post_id, string $workspace_id = '' ): bool|WP_Error {
+		return self::with_page_lock(
+			$post_id,
+			static fn() => self::discard_locked( $post_id, $workspace_id )
+		);
+	}
+
+	/** Discard a plugin-owned preview while holding the page preview lock. */
+	private static function discard_locked( int $post_id, string $workspace_id ): bool|WP_Error {
 		$workspace = self::load_owned_workspace( $post_id, true );
 		if ( is_wp_error( $workspace ) ) {
 			return $workspace;
@@ -466,11 +541,71 @@ final class PagePreviewWorkspace {
 				array( 'status' => 409 )
 			);
 		}
+		if ( self::context_id() !== (string) ( $workspace['metadata']['context_id'] ?? '' ) ) {
+			return new WP_Error(
+				'sd_ai_agent_preview_target_mismatch',
+				__( 'The page preview workspace is now owned by another agent run.', 'superdav-ai-agent' ),
+				array( 'status' => 409 )
+			);
+		}
 		$deleted = false !== wp_delete_post_revision( (int) $workspace['autosave']->ID );
 		if ( $deleted ) {
 			self::release_context_scope( $post_id );
 		}
 		return $deleted;
+	}
+
+	/**
+	 * Run a preview mutation while holding a site/page-scoped MySQL advisory lock.
+	 *
+	 * Adoption, commit and discard each read the autosave's owning context and
+	 * then write or delete based on it. The lock makes that check and the
+	 * dependent mutation one serialized step per page across requests.
+	 *
+	 * @template T
+	 * @param int          $post_id  Published parent page ID.
+	 * @param callable():T $callback Mutation to run under the lock.
+	 * @return T|WP_Error
+	 */
+	private static function with_page_lock( int $post_id, callable $callback ): mixed {
+		global $wpdb;
+		/** @var \wpdb $wpdb */
+
+		$lock_name = 'sdai_pv_' . substr( hash( 'sha256', get_current_blog_id() . '|' . $post_id ), 0, 48 );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- MySQL advisory locking serializes preview adoption, commit and discard across requests.
+		$acquired = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock_name, self::PAGE_LOCK_TIMEOUT ) );
+		if ( 1 !== (int) $acquired ) {
+			return new WP_Error(
+				'sd_ai_agent_preview_busy',
+				__( 'Another agent run is changing this page preview. Retry shortly.', 'superdav-ai-agent' ),
+				array( 'status' => 409 )
+			);
+		}
+
+		try {
+			// Another process may have adopted or replaced the autosave while we
+			// waited; drop request-local post/meta cache so checks see it.
+			self::refresh_preview_cache( $post_id );
+			return $callback();
+		} finally {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Releases the advisory lock acquired immediately above.
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name ) );
+		}
+	}
+
+	/** Drop cached parent, autosave and ownership records for one page. */
+	private static function refresh_preview_cache( int $post_id ): void {
+		if ( $post_id <= 0 ) {
+			return;
+		}
+		clean_post_cache( $post_id );
+		// clean_post_cache() above bumps the posts last_changed key, so the
+		// WP_Query inside wp_get_post_autosave() bypasses its query cache.
+		$autosave = wp_get_post_autosave( $post_id, get_current_user_id() );
+		if ( $autosave instanceof WP_Post ) {
+			clean_post_cache( $autosave->ID );
+			wp_cache_delete( $autosave->ID, 'post_meta' );
+		}
 	}
 
 	/**
@@ -499,15 +634,23 @@ final class PagePreviewWorkspace {
 
 	/** Release this context's page scope after commit or discard. */
 	private static function release_context_scope( int $post_id ): void {
-		$key = self::context_lock_key();
+		self::release_context_scope_for( $post_id, self::context_id() );
+	}
+
+	/** Release a named context's scope only when it still identifies this page. */
+	private static function release_context_scope_for( int $post_id, string $context_id ): void {
+		$key = self::context_lock_key_for( $context_id );
 		if ( '' !== $key && $post_id === (int) get_transient( $key ) ) {
 			delete_transient( $key );
 		}
 	}
 
 	private static function context_lock_key(): string {
-		$context = self::context_id();
-		return '' === $context ? '' : self::CONTEXT_LOCK_PREFIX . substr( hash( 'sha256', $context ), 0, 32 );
+		return self::context_lock_key_for( self::context_id() );
+	}
+
+	private static function context_lock_key_for( string $context_id ): string {
+		return '' === $context_id ? '' : self::CONTEXT_LOCK_PREFIX . substr( hash( 'sha256', $context_id ), 0, 32 );
 	}
 
 	/**
@@ -530,7 +673,8 @@ final class PagePreviewWorkspace {
 		$metadata = get_metadata( 'post', $autosave->ID, self::META_KEY, true );
 		$owned    = is_array( $metadata )
 			&& self::FORMAT_VERSION === (int) ( $metadata['format_version'] ?? 0 )
-			&& self::context_id() === (string) ( $metadata['context_id'] ?? '' )
+			&& '' !== self::context_id()
+			&& '' !== (string) ( $metadata['context_id'] ?? '' )
 			&& get_current_user_id() === (int) ( $metadata['user_id'] ?? 0 )
 			&& $post_id === (int) ( $metadata['parent_id'] ?? 0 );
 		if ( ! $owned ) {
@@ -549,7 +693,6 @@ final class PagePreviewWorkspace {
 				$normalized_metadata[ $key ] = $value;
 			}
 		}
-
 		return array(
 			'parent'   => $parent,
 			'autosave' => $autosave,
@@ -588,7 +731,12 @@ final class PagePreviewWorkspace {
 		}
 
 		$metadata = $workspace['metadata'];
-		if ( $workspace_id !== (string) ( $metadata['workspace_id'] ?? '' ) || $autosave_id !== (int) $workspace['autosave']->ID ) {
+		if (
+			$workspace_id !== (string) ( $metadata['workspace_id'] ?? '' )
+			|| $autosave_id !== (int) $workspace['autosave']->ID
+			|| (int) ( $target['generation'] ?? 0 ) !== (int) ( $metadata['generation'] ?? 0 )
+			|| (string) ( $target['working_hash'] ?? '' ) !== (string) ( $metadata['working_hash'] ?? '' )
+		) {
 			return new WP_Error(
 				'sd_ai_agent_preview_target_mismatch',
 				__( 'The approved page preview does not match the current working copy.', 'superdav-ai-agent' ),

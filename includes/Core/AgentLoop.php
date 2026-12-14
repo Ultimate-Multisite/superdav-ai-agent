@@ -6577,13 +6577,23 @@ PROMPT;
 		if ( empty( $targets ) ) {
 			return;
 		}
+		$all_discarded = true;
 		foreach ( $targets as $target ) {
-			PagePreviewWorkspace::discard(
+			$discarded = PagePreviewWorkspace::discard(
 				(int) ( $target['post_id'] ?? 0 ),
 				(string) ( $target['workspace_id'] ?? '' )
 			);
+			if ( true !== $discarded ) {
+				$all_discarded = false;
+			}
 		}
-		$this->page_completion_gate->record_previews_discarded();
+		if ( $all_discarded ) {
+			$this->page_completion_gate->record_previews_discarded();
+			return;
+		}
+		// Busy lock, adopted by another run, or delete failure: keep
+		// publication blocked without claiming the preview was deleted.
+		$this->page_completion_gate->record_preview_cleanup_incomplete();
 	}
 
 	/** Extract a safe image MIME type from a base64 screenshot data URI. */

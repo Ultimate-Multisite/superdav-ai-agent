@@ -401,6 +401,18 @@ final class PageCompletionGate {
 		$this->last_failure                = 'The private preview was discarded without changing the published page.';
 	}
 
+	/**
+	 * Block publication after a terminal incomplete run whose preview cleanup
+	 * did not finish (for example the page was busy or ownership moved).
+	 * The preview is reported as retained, not discarded.
+	 */
+	public function record_preview_cleanup_incomplete(): void {
+		$this->passed                      = false;
+		$this->deterministic_report_passed = false;
+		$this->visual_review_passed        = false;
+		$this->last_failure                = 'The private preview could not be discarded and remains as an unpublished autosave; the published page was not changed.';
+	}
+
 	/** Record a guarded publication failure without losing preview evidence. */
 	public function record_publish_failure( string $message ): void {
 		$this->publish_failed = true;

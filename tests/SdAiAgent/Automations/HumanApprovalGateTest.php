@@ -93,6 +93,29 @@ class HumanApprovalGateTest extends WP_UnitTestCase {
 		$this->assertInstanceOf( WP_Error::class, $execute );
 	}
 
+	public function test_failed_execution_stores_only_string_next_steps(): void {
+		HumanApprovalGate::register_handler(
+			'guided-failure',
+			static function (): WP_Error {
+				return new WP_Error(
+					'guided_failure',
+					'Guided failure.',
+					[ 'next_steps' => [ 'Retry with corrected input.', 42, [ 'invalid' ] ] ]
+				);
+			}
+		);
+		$request = HumanApprovalGate::create_pending( $this->make_request_args( [ 'action_type' => 'guided-failure' ] ) );
+		$this->assertIsArray( $request );
+
+		$result = HumanApprovalGate::approve( (int) $request['id'], $this->admin_id );
+		$stored = HumanApprovalGate::get( (int) $request['id'] );
+
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertIsArray( $stored );
+		$this->assertSame( HumanApprovalGate::STATUS_FAILED, $stored['status'] );
+		$this->assertSame( [ 'Retry with corrected input.' ], $stored['result']['next_steps'] );
+	}
+
 	public function test_expired_pending_request_cannot_be_approved(): void {
 		$request = HumanApprovalGate::create_pending( $this->make_request_args( [ 'expires_at' => '2000-01-01 00:00:00' ] ) );
 		$this->assertIsArray( $request );

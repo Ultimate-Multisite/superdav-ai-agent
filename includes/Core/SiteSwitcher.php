@@ -27,19 +27,32 @@ final class SiteSwitcher {
 	/**
 	 * Resolve a site URL to a blog ID.
 	 *
+	 * Networks on a non-default port store the port in the site domain
+	 * (for example `example.test:8080`), so it is kept. Core matches the
+	 * path exactly with a trailing slash, so `/sub` resolves like `/sub/`.
+	 *
 	 * @param string $site_url Site URL supplied by the caller.
 	 * @return int Blog ID, or 0 when no site matches.
 	 */
 	public static function resolve_blog_id( string $site_url ): int {
 		$host = wp_parse_url( $site_url, PHP_URL_HOST );
+		$port = wp_parse_url( $site_url, PHP_URL_PORT );
 		$path = wp_parse_url( $site_url, PHP_URL_PATH );
 
 		if ( ! is_string( $host ) || '' === $host ) {
 			return 0;
 		}
 
-		$path = is_string( $path ) && '' !== $path ? $path : '/';
+		$path = trailingslashit( is_string( $path ) && '' !== $path ? $path : '/' );
 
+		if ( is_int( $port ) ) {
+			$blog_id = (int) get_blog_id_from_url( $host . ':' . $port, $path );
+			if ( $blog_id > 0 ) {
+				return $blog_id;
+			}
+		}
+
+		// Default ports (and URLs that add one) are stored without it.
 		return (int) get_blog_id_from_url( $host, $path );
 	}
 

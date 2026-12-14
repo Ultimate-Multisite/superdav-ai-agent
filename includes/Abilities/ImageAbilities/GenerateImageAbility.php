@@ -198,10 +198,7 @@ class GenerateImageAbility extends \SdAiAgent\Abilities\AbstractAbility {
 			return ToolCapabilities::current_user_can( 'sd-ai-agent/generate-image' );
 		}
 
-		$blog_id = get_blog_id_from_url(
-			(string) ( wp_parse_url( $site_url, PHP_URL_HOST ) ?? '' ),
-			(string) ( wp_parse_url( $site_url, PHP_URL_PATH ) ?: '/' )
-		);
+		$blog_id = \SdAiAgent\Core\SiteSwitcher::resolve_blog_id( $site_url );
 
 		if ( ! $blog_id ) {
 			return false;
@@ -254,10 +251,7 @@ class GenerateImageAbility extends \SdAiAgent\Abilities\AbstractAbility {
 		// Switch to subsite if requested.
 		$switched = false;
 		if ( ! empty( $site_url ) && is_multisite() ) {
-			$blog_id = get_blog_id_from_url(
-				(string) ( wp_parse_url( $site_url, PHP_URL_HOST ) ?? '' ),
-				(string) ( wp_parse_url( $site_url, PHP_URL_PATH ) ?: '/' )
-			);
+			$blog_id = \SdAiAgent\Core\SiteSwitcher::resolve_blog_id( $site_url );
 
 			if ( ! $blog_id ) {
 				return [

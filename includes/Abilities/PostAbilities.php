@@ -1247,6 +1247,20 @@ class PostAbilities {
 	 * @return array<string, mixed>|WP_Error
 	 */
 	public static function handle_create_post( array $input ) {
+		return self::create_post_for_ability( $input, 'sd-ai-agent/create-post' );
+	}
+
+	/**
+	 * Create one post, authorising any cross-site switch as `$ability_id`.
+	 *
+	 * Each public ability is authorised on the target site with its own ID, so
+	 * batch-create-posts does not also require the separate create-post grant.
+	 *
+	 * @param array<string, mixed> $input      Input with title, content, status, etc.
+	 * @param string               $ability_id Public ability whose capability gate applies.
+	 * @return array<string, mixed>|WP_Error
+	 */
+	private static function create_post_for_ability( array $input, string $ability_id ) {
 		// Rate limit check (write bucket, per-user for creates).
 		$rate_check = RateLimiter::check( 'write', get_current_user_id() );
 
@@ -1284,7 +1298,7 @@ class PostAbilities {
 			$status = 'draft';
 		}
 
-		$switched = SiteSwitcher::switch_for_ability( (string) $site_url, 'sd-ai-agent/create-post' );
+		$switched = SiteSwitcher::switch_for_ability( (string) $site_url, $ability_id );
 		if ( is_wp_error( $switched ) ) {
 			return $switched;
 		}
@@ -1444,7 +1458,7 @@ class PostAbilities {
 				continue;
 			}
 
-			$result = self::handle_create_post( $post_def );
+			$result = self::create_post_for_ability( $post_def, 'sd-ai-agent/batch-create-posts' );
 
 			if ( is_wp_error( $result ) ) {
 				++$error_count;

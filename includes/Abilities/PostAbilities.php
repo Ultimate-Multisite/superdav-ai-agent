@@ -1187,7 +1187,8 @@ class PostAbilities {
 			return new WP_Error(
 				'ai_agent_post_not_found',
 				/* translators: %d: post ID */
-				sprintf( __( 'Post %d not found.', 'superdav-ai-agent' ), $post_id )
+				sprintf( __( 'Post %d not found.', 'superdav-ai-agent' ), $post_id ),
+				array( 'next_steps' => array( 'Find the post ID with sd-ai-agent/list-posts (filter by title or post_type), then retry with that ID.' ) )
 			);
 		}
 
@@ -1195,7 +1196,8 @@ class PostAbilities {
 		if ( ! current_user_can( 'edit_post', $post_id ) ) {
 			return new WP_Error(
 				'insufficient_capability',
-				__( 'You do not have permission to edit this post.', 'superdav-ai-agent' )
+				__( 'You do not have permission to edit this post.', 'superdav-ai-agent' ),
+				array( 'next_steps' => array( 'Choose a post the current user can edit with sd-ai-agent/list-posts, or ask an administrator to grant the required post capability before retrying.' ) )
 			);
 		}
 
@@ -1289,7 +1291,10 @@ class PostAbilities {
 			return new WP_Error(
 				'sd_ai_agent_scheduling_unsupported',
 				__( 'Scheduled publishing requires an explicit future date, which this ability does not support.', 'superdav-ai-agent' ),
-				array( 'status' => 400 )
+				array(
+					'status'     => 400,
+					'next_steps' => array( 'Call sd-ai-agent/create-post with status draft, publish, pending, or private; do not retry with status future.' ),
+				)
 			);
 		}
 
@@ -1534,7 +1539,11 @@ class PostAbilities {
 		$site_url = $input['site_url'] ?? '';
 
 		if ( ! $post_id ) {
-			return new WP_Error( 'ai_agent_empty_post_id', __( 'post_id is required.', 'superdav-ai-agent' ) );
+			return new WP_Error(
+				'ai_agent_empty_post_id',
+				__( 'post_id is required.', 'superdav-ai-agent' ),
+				array( 'next_steps' => array( 'Find the post ID with sd-ai-agent/list-posts, then retry sd-ai-agent/update-post with post_id.' ) )
+			);
 		}
 
 		// Rate limit check (write bucket, per-post).
@@ -1558,7 +1567,8 @@ class PostAbilities {
 			return new WP_Error(
 				'ai_agent_post_not_found',
 				/* translators: %d: post ID */
-				sprintf( __( 'Post %d not found.', 'superdav-ai-agent' ), $post_id )
+				sprintf( __( 'Post %d not found.', 'superdav-ai-agent' ), $post_id ),
+				array( 'next_steps' => array( 'Find the post ID with sd-ai-agent/list-posts (filter by title or post_type), then retry with that ID.' ) )
 			);
 		}
 
@@ -1569,7 +1579,8 @@ class PostAbilities {
 			}
 			return new WP_Error(
 				'insufficient_capability',
-				__( 'You do not have permission to edit this post.', 'superdav-ai-agent' )
+				__( 'You do not have permission to edit this post.', 'superdav-ai-agent' ),
+				array( 'next_steps' => array( 'Choose a post the current user can edit with sd-ai-agent/list-posts, or ask an administrator to grant the required post capability before retrying.' ) )
 			);
 		}
 
@@ -1583,8 +1594,9 @@ class PostAbilities {
 			return $guard;
 		}
 
-		$post_data             = [ 'ID' => $post_id ];
-		$ignored_status_change = false;
+		$post_data              = [ 'ID' => $post_id ];
+		$ignored_status_change  = false;
+		$status_already_current = false;
 
 		// Some strict provider adapters materialize every omitted optional field as
 		// an empty string/array (and choose the first enum value, "draft"). Treat
@@ -1612,7 +1624,10 @@ class PostAbilities {
 				return new WP_Error(
 					'sd_ai_agent_scheduling_unsupported',
 					__( 'Scheduled publishing requires an explicit future date, which this ability does not support.', 'superdav-ai-agent' ),
-					array( 'status' => 400 )
+					array(
+						'status'     => 400,
+						'next_steps' => array( 'Retry sd-ai-agent/update-post with status draft, publish, pending, private, or trash; do not retry with status future.' ),
+					)
 				);
 			}
 			$unsafe_provider_default = 'publish' === $post->post_status
@@ -1621,6 +1636,8 @@ class PostAbilities {
 			$preview_status_change   = PagePreviewWorkspace::governs( $post )
 				&& in_array( $new_status, $allowed_statuses, true )
 				&& $new_status !== $post->post_status;
+			$status_already_current  = in_array( $new_status, $allowed_statuses, true )
+				&& $new_status === $post->post_status;
 			if ( $preview_status_change && true !== ( $input['confirm_status_change'] ?? false ) ) {
 				if ( $switched ) {
 					restore_current_blog();
@@ -1628,7 +1645,10 @@ class PostAbilities {
 				return new WP_Error(
 					'sd_ai_agent_status_change_confirmation_required',
 					__( 'Changing the status of a published page requires confirm_status_change=true.', 'superdav-ai-agent' ),
-					array( 'status' => 400 )
+					array(
+						'status'     => 400,
+						'next_steps' => array( 'Keep title, content, and excerpt edits separate and apply them through the preview workflow while the page remains published; after those edits are complete and the user confirms, make a status-only sd-ai-agent/update-post call with confirm_status_change=true.' ),
+					)
 				);
 			}
 			if ( in_array( $new_status, $allowed_statuses, true ) && $new_status !== $post->post_status && ! $unsafe_provider_default ) {
@@ -1653,7 +1673,14 @@ class PostAbilities {
 			return new WP_Error(
 				'sd_ai_agent_no_effective_post_updates',
 				__( 'No effective post fields were supplied. Empty optional values are ignored to protect existing content; use a block mutator for a focused block edit or send the complete non-empty replacement field.', 'superdav-ai-agent' ),
-				array( 'status' => 400 )
+				array(
+					'status'     => 400,
+					'next_steps' => $ignored_status_change
+						? array( 'After the user confirms the intentional status change, make a status-only sd-ai-agent/update-post call with confirm_status_change=true.' )
+						: ( $status_already_current
+							? array( sprintf( 'The post already has status "%s"; the requested status is satisfied, so do not retry this status-only call.', $post->post_status ) )
+							: array( 'Retry sd-ai-agent/update-post with at least one non-empty replacement field, or use the matching block-mutator ability for a focused block edit.' ) ),
+				)
 			);
 		}
 
@@ -1900,7 +1927,11 @@ class PostAbilities {
 		$site_url = $input['site_url'] ?? '';
 
 		if ( ! $post_id ) {
-			return new WP_Error( 'ai_agent_empty_post_id', __( 'post_id is required.', 'superdav-ai-agent' ) );
+			return new WP_Error(
+				'ai_agent_empty_post_id',
+				__( 'post_id is required.', 'superdav-ai-agent' ),
+				array( 'next_steps' => array( 'Find the post ID with sd-ai-agent/list-posts, then retry sd-ai-agent/append-post-content with post_id.' ) )
+			);
 		}
 
 		if ( '' === trim( $content ) ) {
@@ -1922,7 +1953,8 @@ class PostAbilities {
 				return new WP_Error(
 					'ai_agent_post_not_found',
 					/* translators: %d: post ID */
-					sprintf( __( 'Post %d not found.', 'superdav-ai-agent' ), $post_id )
+					sprintf( __( 'Post %d not found.', 'superdav-ai-agent' ), $post_id ),
+					array( 'next_steps' => array( 'Find the post ID with sd-ai-agent/list-posts (filter by title or post_type), then retry with that ID.' ) )
 				);
 			}
 			return $post;
@@ -1935,7 +1967,10 @@ class PostAbilities {
 			return new WP_Error(
 				'insufficient_capability',
 				__( 'You do not have permission to edit this post.', 'superdav-ai-agent' ),
-				array( 'status' => 403 )
+				array(
+					'status'     => 403,
+					'next_steps' => array( 'Choose a post the current user can edit with sd-ai-agent/list-posts, or ask an administrator to grant the required post capability before retrying.' ),
+				)
 			);
 		}
 
@@ -2030,7 +2065,11 @@ class PostAbilities {
 		$site_url     = $input['site_url'] ?? '';
 
 		if ( ! $post_id ) {
-			return new WP_Error( 'ai_agent_empty_post_id', __( 'post_id is required.', 'superdav-ai-agent' ) );
+			return new WP_Error(
+				'ai_agent_empty_post_id',
+				__( 'post_id is required.', 'superdav-ai-agent' ),
+				array( 'next_steps' => array( 'Find the post ID with sd-ai-agent/list-posts, then retry sd-ai-agent/delete-post with post_id.' ) )
+			);
 		}
 
 		$switched = SiteSwitcher::switch_for_ability( (string) $site_url, 'sd-ai-agent/delete-post' );
@@ -2047,7 +2086,8 @@ class PostAbilities {
 			return new WP_Error(
 				'ai_agent_post_not_found',
 				/* translators: %d: post ID */
-				sprintf( __( 'Post %d not found.', 'superdav-ai-agent' ), $post_id )
+				sprintf( __( 'Post %d not found.', 'superdav-ai-agent' ), $post_id ),
+				array( 'next_steps' => array( 'Find the post ID with sd-ai-agent/list-posts (filter by title or post_type), then retry with that ID.' ) )
 			);
 		}
 
@@ -2058,7 +2098,8 @@ class PostAbilities {
 			}
 			return new WP_Error(
 				'insufficient_capability',
-				__( 'You do not have permission to edit this post.', 'superdav-ai-agent' )
+				__( 'You do not have permission to edit this post.', 'superdav-ai-agent' ),
+				array( 'next_steps' => array( 'Choose a post the current user can edit with sd-ai-agent/list-posts, or ask an administrator to grant the required post capability before retrying.' ) )
 			);
 		}
 
@@ -2101,7 +2142,11 @@ class PostAbilities {
 		$site_url          = $input['site_url'] ?? '';
 
 		if ( ! $post_id ) {
-			return new WP_Error( 'ai_agent_empty_post_id', __( 'post_id is required.', 'superdav-ai-agent' ) );
+			return new WP_Error(
+				'ai_agent_empty_post_id',
+				__( 'post_id is required.', 'superdav-ai-agent' ),
+				array( 'next_steps' => array( 'Find the post ID with sd-ai-agent/list-posts, then retry sd-ai-agent/set-featured-image with post_id.' ) )
+			);
 		}
 
 		$switched = SiteSwitcher::switch_for_ability( (string) $site_url, 'sd-ai-agent/set-featured-image' );
@@ -2118,7 +2163,8 @@ class PostAbilities {
 			return new WP_Error(
 				'ai_agent_post_not_found',
 				/* translators: %d: post ID */
-				sprintf( __( 'Post %d not found.', 'superdav-ai-agent' ), $post_id )
+				sprintf( __( 'Post %d not found.', 'superdav-ai-agent' ), $post_id ),
+				array( 'next_steps' => array( 'Find the post ID with sd-ai-agent/list-posts (filter by title or post_type), then retry with that ID.' ) )
 			);
 		}
 
@@ -2129,7 +2175,10 @@ class PostAbilities {
 			return new WP_Error(
 				'insufficient_capability',
 				__( 'You do not have permission to edit this post.', 'superdav-ai-agent' ),
-				array( 'status' => 403 )
+				array(
+					'status'     => 403,
+					'next_steps' => array( 'Choose a post the current user can edit with sd-ai-agent/list-posts, or ask an administrator to grant the required post capability before retrying.' ),
+				)
 			);
 		}
 

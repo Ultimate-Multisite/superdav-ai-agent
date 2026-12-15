@@ -24,14 +24,19 @@ const BUDGETS = [
 		minifiedBudgetKiB: 100,
 		// Session agent restore/fallback (GH#2885): measured 28.12 KiB gzip.
 		// Durable completion receipts + reload guards (GH#2873): 28.21 KiB.
-		gzipBudgetKiB: 28.3,
+		// Credit-exhausted add-credit popup (store prompt state + lazy host):
+		// measured 28.31 KiB. Exact-request retry guards and checkout fallback
+		// measure 28.4 KiB; the popup itself stays in a deferred chunk.
+		// Sessions-slice retry queue handling on top: 28.7 KiB.
+		gzipBudgetKiB: 28.8,
 	},
 	{
 		name: 'widget-panel',
 		file: 'build/widget-panel.js',
 		// Advanced-install chip handling (message-items.js) added ~0.2 KiB to a
 		// 99.9 KiB baseline; gzip stays at 26.8 KiB of its 28 KiB budget.
-		minifiedBudgetKiB: 100.5,
+		// Retry queue handling in the shared store: 100.7 KiB minified.
+		minifiedBudgetKiB: 100.8,
 		gzipBudgetKiB: 28,
 	},
 ];
@@ -44,8 +49,12 @@ const DEFERRED_JAVASCRIPT_BUDGET = {
 	// (account card button, focus refresh, settings tab deep link) on top:
 	// measured 1739.5 KiB minified / 532.8 KiB gzip. Provider Trace source
 	// filter (provider-trace-cache) on top: 1740.2 KiB / 532.9 KiB gzip.
-	minifiedBudgetKiB: 1741,
-	gzipBudgetKiB: 534,
+	// Credit-exhausted add-credit popup (deferred 7 KiB chunk) on top:
+	// measured 1747.5 KiB / 535.3 KiB gzip. Exact-request retry guards and
+	// checkout fallback on top: 1748.3 KiB / 535.5 KiB gzip.
+	// Rebased on main with retry queue handling: 1750.3 KiB / 536.1 KiB gzip.
+	minifiedBudgetKiB: 1750.5,
+	gzipBudgetKiB: 536.3,
 	largestMinifiedBudgetKiB: 270,
 	largestGzipBudgetKiB: 90,
 };

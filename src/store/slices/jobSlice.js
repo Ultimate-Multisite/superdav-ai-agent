@@ -24,6 +24,20 @@ import { toolCallsContainFailure } from '../../utils/feedback-reporting';
 // A shared-session terminal response can be delivered more than once without
 // being consumed by this viewer. Reload it, but count its usage only once.
 const jobsByDispatch = new WeakMap();
+const requestIdsByJob = new Map();
+
+/**
+ * Bind a started job to the exact client request that created it.
+ *
+ * @param {string}      jobId     Background job identifier.
+ * @param {string|null} requestId Stable client request identifier.
+ * @return {void}
+ */
+export function registerJobRequest( jobId, requestId ) {
+	if ( jobId && requestId ) {
+		requestIdsByJob.set( jobId, requestId );
+	}
+}
 
 /**
  * Check whether a newer job owns the session.
@@ -591,6 +605,7 @@ export const actions = {
 					return;
 				}
 				lastStatusComplete = false;
+				let drainQueueOnFinish = true;
 				attempts++;
 				if ( attempts > maxAttempts ) {
 					// Only append error and update UI for the current session.
@@ -1010,16 +1025,30 @@ export const actions = {
 							: !! failureHelpers?.isSuperdavCreditBalanceNotice(
 									rawErrorMessage
 							  );
+						const failedRequestId =
+							requestIdsByJob.get( jobId ) || null;
+						if ( isCreditNotice ) {
+							drainQueueOnFinish = false;
+						}
 						const errorText = `${ __(
 							'Error:',
 							'superdav-ai-agent'
 						) } ${ errorMessage }`;
-						const creditNoticeMessage =
+						const baseCreditNoticeMessage =
 							isCreditNotice && failureHelpers
 								? failureHelpers.buildSuperdavCreditNoticeMessage(
 										select.getProviders?.() || []
 								  )
 								: null;
+						const creditNoticeMessage = baseCreditNoticeMessage
+							? {
+									...baseCreditNoticeMessage,
+									notice: {
+										...baseCreditNoticeMessage.notice,
+										failedRequestId,
+									},
+							  }
+							: null;
 
 						if ( isCurrentSession() ) {
 							let sessionReloaded = false;
@@ -1031,7 +1060,7 @@ export const actions = {
 								payloadRecovery?.action === 'compact_session' &&
 								Number.isInteger( sourceSessionId ) &&
 								sourceSessionId === Number( sessionId );
-							if ( result.session_id ) {
+							if ( result.session_id && ! isCreditNotice ) {
 								try {
 									sessionReloaded = await reloadSession();
 								} catch {
@@ -1068,6 +1097,14 @@ export const actions = {
 												role: 'system',
 												parts: [ { text: errorText } ],
 										  }
+								);
+							}
+							if ( isCreditNotice ) {
+								// Lead with the add-credit popup; the inline
+								// notice stays in the transcript as a fallback.
+								dispatch.openCreditPrompt?.(
+									sessionId,
+									failedRequestId
 								);
 							}
 							if ( ! isDurablePlan && ! isCreditNotice ) {
@@ -1430,7 +1467,7 @@ export const actions = {
 				}
 
 				// Job finished (complete or error).
-				finishJob( true );
+				finishJob( drainQueueOnFinish );
 			};
 
 			if ( stopIfReplaced() ) {

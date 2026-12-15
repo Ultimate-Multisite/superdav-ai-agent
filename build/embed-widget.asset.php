@@ -7,4 +7,4 @@ declare(strict_types=1);
 if ( ! defined( 'ABSPATH' ) ) {
 	exit();
 }
-return array('dependencies' => array(), 'version' => 'ad2ea0274d3072582b5e');
+return array('dependencies' => array(), 'version' => '8ef757df49ae9fd8faeb');

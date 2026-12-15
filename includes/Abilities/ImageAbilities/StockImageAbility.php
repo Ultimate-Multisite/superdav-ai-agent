@@ -217,10 +217,7 @@ class StockImageAbility extends \SdAiAgent\Abilities\AbstractAbility {
 			return ToolCapabilities::current_user_can( 'sd-ai-agent/stock-image' );
 		}
 
-		$blog_id = get_blog_id_from_url(
-			(string) ( wp_parse_url( $site_url, PHP_URL_HOST ) ?? '' ),
-			(string) ( wp_parse_url( $site_url, PHP_URL_PATH ) ?: '/' )
-		);
+		$blog_id = \SdAiAgent\Core\SiteSwitcher::resolve_blog_id( $site_url );
 
 		if ( ! $blog_id ) {
 			return false;

@@ -695,10 +695,7 @@ class ImageSourceFactory {
 		// Switch to subsite if requested.
 		$switched = false;
 		if ( ! empty( $site_url ) && is_multisite() ) {
-			$blog_id = get_blog_id_from_url(
-				wp_parse_url( $site_url, PHP_URL_HOST ),
-				wp_parse_url( $site_url, PHP_URL_PATH ) ?: '/'
-			);
+			$blog_id = \SdAiAgent\Core\SiteSwitcher::resolve_blog_id( (string) $site_url );
 
 			// Reject unknown sites.
 			if ( ! $blog_id ) {

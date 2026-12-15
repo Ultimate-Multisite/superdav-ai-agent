@@ -3142,6 +3142,19 @@ final class SessionController {
 			$tool_calls
 		);
 
+		// After the provider-outage cap the conversation is saved but no resume
+		// state is kept, so the UI stops offering "Retry failed step" and the
+		// next attempt needs a fresh user turn (which starts a new count).
+		if (
+			! empty( $error_data['provider_recovery_exhausted'] )
+			|| 'sd_ai_agent_provider_recovery_exhausted' === $error->get_error_code()
+		) {
+			if ( $appended ) {
+				$job['session_id'] = $session_id;
+			}
+			return;
+		}
+
 		$message_log = $error_data['messages'] ?? array();
 		$message_log = is_array( $message_log ) ? $message_log : array();
 		$token_usage = $error_data['token_usage'] ?? array();

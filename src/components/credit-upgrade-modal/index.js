@@ -107,9 +107,11 @@ export default function CreditUpgradeModal( {
 	const [ baselineStatus, setBaselineStatus ] = useState( 'loading' );
 	const baselineRef = useRef( null );
 	const checkingRef = useRef( false );
+	const creditAddedRef = useRef( false );
 
 	const markCreditAdded = useCallback(
 		( account ) => {
+			creditAddedRef.current = true;
 			setBalance( getBalance( account ) );
 			setNotice( null );
 			setStep( 'success' );
@@ -129,7 +131,9 @@ export default function CreditUpgradeModal( {
 			.then( ( account ) => {
 				const current = getBalance( account );
 				baselineRef.current = current;
-				setBalance( current );
+				if ( ! creditAddedRef.current ) {
+					setBalance( current );
+				}
 				setBaselineStatus( current === null ? 'error' : 'ready' );
 			} )
 			.catch( () => {
@@ -249,7 +253,9 @@ export default function CreditUpgradeModal( {
 			if ( checkoutWindow ) {
 				checkoutWindow.location.assign( result.url );
 			}
-			setStep( 'checkout' );
+			if ( ! creditAddedRef.current ) {
+				setStep( 'checkout' );
+			}
 		} catch {
 			if ( checkoutWindow ) {
 				checkoutWindow.close();

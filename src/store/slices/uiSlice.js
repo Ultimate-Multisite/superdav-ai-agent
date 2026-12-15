@@ -256,14 +256,14 @@ export const actions = {
 	/**
 	 * Open the add-credit popup after managed SD AI credit runs out.
 	 *
-	 * @param {number|string|null} sessionId    Session whose request ran out of credit.
-	 * @param {number|null}        messageIndex Failed user-message index.
+	 * @param {number|string|null} sessionId Session whose request ran out of credit.
+	 * @param {string|null}        requestId Stable failed-request identifier.
 	 * @return {Object} Redux action.
 	 */
-	openCreditPrompt( sessionId = null, messageIndex = null ) {
+	openCreditPrompt( sessionId = null, requestId = null ) {
 		return {
 			type: 'SET_CREDIT_PROMPT',
-			prompt: { sessionId, messageIndex },
+			prompt: { sessionId, requestId },
 		};
 	},
 

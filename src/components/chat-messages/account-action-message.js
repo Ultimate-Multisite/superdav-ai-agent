@@ -58,15 +58,31 @@ export function getAccountActionPresentation( notice ) {
  */
 export default function AccountActionMessage( { notice } ) {
 	const { openCreditPrompt } = useDispatch( STORE_NAME );
-	const currentSessionId = useSelect(
-		( sel ) => sel( STORE_NAME ).getCurrentSessionId?.() ?? null,
-		[]
+	const { currentSessionId, hasFailedRequest } = useSelect(
+		( sel ) => {
+			const store = sel( STORE_NAME );
+			return {
+				currentSessionId: store.getCurrentSessionId?.() ?? null,
+				hasFailedRequest: (
+					store.getCurrentSessionMessages?.() || []
+				).some(
+					( message ) =>
+						message?.requestId === notice?.failedRequestId &&
+						message?.role === 'user' &&
+						! message?.queued &&
+						! message?.interrupt
+				),
+			};
+		},
+		[ notice?.failedRequestId ]
 	);
 	const actionUrl = notice?.actionUrl || '';
 	const presentation = getAccountActionPresentation( notice );
 	const canOpenPrompt =
 		presentation.opensCreditPrompt &&
-		typeof openCreditPrompt === 'function';
+		typeof openCreditPrompt === 'function' &&
+		!! notice?.failedRequestId &&
+		hasFailedRequest;
 
 	let action = null;
 	if ( canOpenPrompt ) {
@@ -74,7 +90,9 @@ export default function AccountActionMessage( { notice } ) {
 			<button
 				type="button"
 				className="sd-ai-agent-cr-msg-system-action"
-				onClick={ () => openCreditPrompt( currentSessionId ) }
+				onClick={ () =>
+					openCreditPrompt( currentSessionId, notice.failedRequestId )
+				}
 			>
 				{ presentation.primaryActionText }
 			</button>

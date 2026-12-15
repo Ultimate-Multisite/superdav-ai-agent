@@ -18,7 +18,11 @@ import apiFetch from '@wordpress/api-fetch';
 import { __ } from '@wordpress/i18n';
 import { snapshotDescriptors } from '../../abilities/registry';
 import { ensureRegistered as ensureClientAbilitiesRegistered } from '../../abilities';
-import { submitToolDecision, trackSessionJob } from './jobSlice';
+import {
+	registerJobRequest,
+	submitToolDecision,
+	trackSessionJob,
+} from './jobSlice';
 import {
 	extractMessageText,
 	isVisibleTextPart,
@@ -41,6 +45,18 @@ function normalizeSession( session ) {
 				? parseInt( session.id, 10 )
 				: session.id,
 	};
+}
+
+let nextClientRequestId = 0;
+
+/**
+ * Create a stable page-local identity for one user request.
+ *
+ * @return {string} Request identity.
+ */
+function createClientRequestId() {
+	nextClientRequestId++;
+	return `client-${ Date.now() }-${ nextClientRequestId }`;
 }
 
 /**
@@ -373,6 +389,26 @@ export const actions = {
 	 */
 	truncateMessagesTo( index ) {
 		return { type: 'TRUNCATE_MESSAGES_TO', index };
+	},
+
+	/**
+	 * Prepare an existing user turn for an exact retry without dropping queued turns.
+	 *
+	 * @param {string} requestId Stable client request identifier.
+	 * @return {Object} Redux action.
+	 */
+	prepareMessageRetry( requestId ) {
+		return { type: 'PREPARE_MESSAGE_RETRY', requestId };
+	},
+
+	/**
+	 * Mark a displayed queued turn as active when queue draining starts it.
+	 *
+	 * @param {string} requestId Stable client request identifier.
+	 * @return {Object} Redux action.
+	 */
+	markQueuedMessageStarted( requestId ) {
+		return { type: 'MARK_QUEUED_MESSAGE_STARTED', requestId };
 	},
 
 	/**
@@ -1039,32 +1075,43 @@ export const actions = {
 	 * delete unrelated messages if the session was reloaded or the failure shape
 	 * differs from the expected user+system pair.
 	 *
-	 * @param {number|null} messageIndex Failed user-message index, when known.
+	 * @param {string|null} requestId Stable failed-request identifier, when known.
 	 * @return {Function} Redux thunk.
 	 */
-	retryLastMessage( messageIndex = null ) {
+	retryLastMessage( requestId = null ) {
 		return async ( { dispatch, select } ) => {
 			if ( select.isSending?.() ) {
 				return;
 			}
 
 			const pendingActionCard = select.getPendingActionCard?.();
-			if ( pendingActionCard?.type === 'resume_recoverable_job' ) {
+			if (
+				pendingActionCard?.type === 'resume_recoverable_job' &&
+				String( pendingActionCard.sessionId ) ===
+					String( select.getCurrentSessionId?.() )
+			) {
 				dispatch.resumeRecoverableJob();
 				return;
 			}
 
 			const messages = select.getCurrentSessionMessages() || [];
-			let userIndex =
-				Number.isInteger( messageIndex ) &&
-				messages[ messageIndex ]?.role === 'user' &&
-				! messages[ messageIndex ]?.queued
-					? messageIndex
-					: -1;
+			let userIndex = requestId
+				? messages.findIndex(
+						( message ) =>
+							message?.requestId === requestId &&
+							message?.role === 'user' &&
+							! message?.queued &&
+							! message?.interrupt
+				  )
+				: -1;
+			if ( requestId && userIndex < 0 ) {
+				return;
+			}
 			for ( let i = messages.length - 1; userIndex < 0 && i >= 0; i-- ) {
 				if (
 					messages[ i ]?.role === 'user' &&
-					! messages[ i ]?.queued
+					! messages[ i ]?.queued &&
+					! messages[ i ]?.interrupt
 				) {
 					userIndex = i;
 					break;
@@ -1086,21 +1133,23 @@ export const actions = {
 			if ( ! messageText && attachments.length === 0 ) {
 				return;
 			}
-			const queuedMessages = messages
-				.slice( userIndex + 1 )
-				.filter(
-					( message ) => message?.role === 'user' && message?.queued
-				);
-
 			// Remove the failed user message and any local error messages after it,
 			// then resend through the normal stream path so provider/model selection is
 			// read fresh and UI state is rebuilt consistently.
-			dispatch.truncateMessagesTo( userIndex );
+			if ( requestId ) {
+				dispatch.prepareMessageRetry( requestId );
+			} else {
+				dispatch.truncateMessagesTo( userIndex );
+			}
 			dispatch.setStreamError( false );
-			dispatch.streamMessage( messageText, attachments );
-			queuedMessages.forEach( ( message ) =>
-				dispatch.appendMessage( message )
-			);
+			if ( requestId ) {
+				dispatch.streamMessage( messageText, attachments, {
+					requestId,
+					fromQueue: true,
+				} );
+			} else {
+				dispatch.streamMessage( messageText, attachments );
+			}
 		};
 	},
 
@@ -1165,6 +1214,7 @@ export const actions = {
 	 */
 	streamMessage( message, attachments = [], options = {} ) {
 		return async ( { dispatch, select } ) => {
+			const requestId = options.requestId || createClientRequestId();
 			// Capture the requested model before any asynchronous work. This
 			// immutable turn metadata is displayed locally immediately and is
 			// persisted by the server alongside the completed exchange.
@@ -1193,11 +1243,15 @@ export const actions = {
 				dispatch.appendMessage( {
 					role: 'user',
 					parts: parts.length ? parts : [ { text: '' } ],
-					attachments: imageAttachments,
+					attachments,
+					requestId,
 					provider_id: providerId,
 					model_id: modelId,
 					ts: Date.now(),
 				} );
+			}
+			if ( options.fromQueue ) {
+				dispatch.markQueuedMessageStarted( requestId );
 			}
 
 			let sessionId = select.getCurrentSessionId();
@@ -1334,6 +1388,7 @@ export const actions = {
 			}
 
 			if ( runResult?.job_id ) {
+				registerJobRequest( runResult.job_id, requestId );
 				if ( runResult.title ) {
 					dispatch.updateSessionTitle( sessionId, runResult.title );
 					dispatch.pollTitle( sessionId );
@@ -1405,12 +1460,14 @@ export const actions = {
 	sendMessage( message, attachments = [], options = {} ) {
 		return ( { dispatch, select } ) => {
 			const isBusy = select.isSending();
+			const requestId = options.requestId || createClientRequestId();
+			const requestOptions = { ...options, requestId };
 
 			if ( ! isBusy ) {
-				dispatch.streamMessage( message, attachments, options );
+				dispatch.streamMessage( message, attachments, requestOptions );
 			} else {
 				// Enqueue the message for later processing.
-				dispatch.enqueueMessage( message, attachments, options );
+				dispatch.enqueueMessage( message, attachments, requestOptions );
 
 				// Show the user message in the chat immediately with a
 				// "queued" marker so the user sees their message was accepted.
@@ -1430,7 +1487,8 @@ export const actions = {
 				dispatch.appendMessage( {
 					role: 'user',
 					parts: parts.length ? parts : [ { text: '' } ],
-					attachments: imageAttachments,
+					attachments,
+					requestId,
 					queued: true,
 				} );
 			}
@@ -1912,6 +1970,33 @@ export function reducer( state, action ) {
 					action.index
 				),
 				editingMessageIndex: null,
+			};
+		case 'PREPARE_MESSAGE_RETRY': {
+			const retryIndex = state.currentSessionMessages.findIndex(
+				( message ) => message?.requestId === action.requestId
+			);
+			if ( retryIndex < 0 ) {
+				return state;
+			}
+			return {
+				...state,
+				currentSessionMessages: state.currentSessionMessages.filter(
+					( message, index ) =>
+						index <= retryIndex ||
+						( message?.role === 'user' && message?.queued )
+				),
+				editingMessageIndex: null,
+			};
+		}
+		case 'MARK_QUEUED_MESSAGE_STARTED':
+			return {
+				...state,
+				currentSessionMessages: state.currentSessionMessages.map(
+					( message ) =>
+						message?.requestId === action.requestId
+							? { ...message, queued: false }
+							: message
+				),
 			};
 		case 'SET_SEND_TIMESTAMP':
 			return { ...state, sendTimestamp: action.ts };

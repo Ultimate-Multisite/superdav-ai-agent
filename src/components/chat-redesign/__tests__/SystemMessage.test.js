@@ -68,7 +68,10 @@ describe( 'AccountActionMessage', () => {
 		const data = require( '@wordpress/data' );
 		const openCreditPrompt = jest.fn();
 		data.useDispatch.mockReturnValue( { openCreditPrompt } );
-		data.useSelect.mockReturnValue( 42 );
+		data.useSelect.mockReturnValue( {
+			currentSessionId: 42,
+			hasFailedRequest: true,
+		} );
 
 		const { container, root } = await renderAccountActionMessage( {
 			notice: {
@@ -76,6 +79,7 @@ describe( 'AccountActionMessage', () => {
 				reason: 'credit_exhausted',
 				action: 'purchase_credits',
 				actionUrl: 'https://account.example.test/login',
+				failedRequestId: 'request-failed',
 			},
 		} );
 
@@ -102,7 +106,7 @@ describe( 'AccountActionMessage', () => {
 		await act( async () => {
 			actions[ 0 ].click();
 		} );
-		expect( openCreditPrompt ).toHaveBeenCalledWith( 42 );
+		expect( openCreditPrompt ).toHaveBeenCalledWith( 42, 'request-failed' );
 
 		await act( async () => {
 			root.unmount();
@@ -112,7 +116,10 @@ describe( 'AccountActionMessage', () => {
 	test( 'falls back to the account link when the popup action is unavailable', async () => {
 		const data = require( '@wordpress/data' );
 		data.useDispatch.mockReturnValue( {} );
-		data.useSelect.mockReturnValue( null );
+		data.useSelect.mockReturnValue( {
+			currentSessionId: null,
+			hasFailedRequest: false,
+		} );
 
 		const { container, root } = await renderAccountActionMessage( {
 			notice: {

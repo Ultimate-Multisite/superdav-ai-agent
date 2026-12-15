@@ -19,14 +19,26 @@ const CreditUpgradeModal = lazy( () => import( './index' ) );
  * @return {JSX.Element|null} Popup, or nothing when no prompt is open.
  */
 export default function CreditUpgradePrompt() {
-	const { prompt, currentSessionId, isSending } = useSelect( ( sel ) => {
-		const store = sel( STORE_NAME );
-		return {
-			prompt: store.getCreditPrompt?.() || null,
-			currentSessionId: store.getCurrentSessionId(),
-			isSending: store.isSending(),
-		};
-	}, [] );
+	const { prompt, currentSessionId, isSending, hasFailedRequest } = useSelect(
+		( sel ) => {
+			const store = sel( STORE_NAME );
+			const messages = store.getCurrentSessionMessages?.() || [];
+			return {
+				prompt: store.getCreditPrompt?.() || null,
+				currentSessionId: store.getCurrentSessionId(),
+				isSending: store.isSending(),
+				hasFailedRequest: messages.some(
+					( message ) =>
+						message?.requestId ===
+							store.getCreditPrompt?.()?.requestId &&
+						message?.role === 'user' &&
+						! message?.queued &&
+						! message?.interrupt
+				),
+			};
+		},
+		[]
+	);
 	const { closeCreditPrompt, retryLastMessage, fetchProviders } =
 		useDispatch( STORE_NAME );
 
@@ -36,7 +48,9 @@ export default function CreditUpgradePrompt() {
 
 	const canContinue =
 		!! prompt.sessionId &&
-		String( prompt.sessionId ) === String( currentSessionId );
+		String( prompt.sessionId ) === String( currentSessionId ) &&
+		!! prompt.requestId &&
+		hasFailedRequest;
 
 	return (
 		<Suspense fallback={ null }>
@@ -47,7 +61,7 @@ export default function CreditUpgradePrompt() {
 					canContinue
 						? () => {
 								closeCreditPrompt();
-								retryLastMessage( prompt.messageIndex );
+								retryLastMessage( prompt.requestId );
 						  }
 						: null
 				}

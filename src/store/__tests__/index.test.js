@@ -531,10 +531,11 @@ describe( 'actions', () => {
 		const queuedMessage = {
 			role: 'user',
 			parts: [ { text: 'Run this later' } ],
+			requestId: 'request-later',
 			queued: true,
 		};
 		const dispatch = {
-			appendMessage: jest.fn(),
+			prepareMessageRetry: jest.fn(),
 			truncateMessagesTo: jest.fn(),
 			setStreamError: jest.fn(),
 			streamMessage: jest.fn(),
@@ -542,21 +543,53 @@ describe( 'actions', () => {
 		const select = {
 			isSending: jest.fn( () => false ),
 			getCurrentSessionMessages: jest.fn( () => [
-				{ role: 'user', parts: [ { text: 'Failed request' } ] },
+				{
+					role: 'user',
+					parts: [ { text: 'Failed request' } ],
+					attachments: [ { name: 'brief.pdf', isImage: false } ],
+					requestId: 'request-failed',
+				},
 				{ role: 'system', parts: [ { text: 'Credit exhausted' } ] },
 				queuedMessage,
 			] ),
 			getLastUserMessage: jest.fn( () => 'fallback' ),
 		};
 
-		await actions.retryLastMessage( 0 )( { dispatch, select } );
+		await actions.retryLastMessage( 'request-failed' )( {
+			dispatch,
+			select,
+		} );
 
-		expect( dispatch.truncateMessagesTo ).toHaveBeenCalledWith( 0 );
+		expect( dispatch.prepareMessageRetry ).toHaveBeenCalledWith(
+			'request-failed'
+		);
+		expect( dispatch.truncateMessagesTo ).not.toHaveBeenCalled();
 		expect( dispatch.streamMessage ).toHaveBeenCalledWith(
 			'Failed request',
-			[]
+			[ { name: 'brief.pdf', isImage: false } ],
+			{ requestId: 'request-failed', fromQueue: true }
 		);
-		expect( dispatch.appendMessage ).toHaveBeenCalledWith( queuedMessage );
+	} );
+
+	test( 'retryLastMessage does not fall back when a failed request identity is stale', async () => {
+		const dispatch = {
+			prepareMessageRetry: jest.fn(),
+			streamMessage: jest.fn(),
+		};
+		const select = {
+			isSending: jest.fn( () => false ),
+			getCurrentSessionMessages: jest.fn( () => [
+				{ role: 'user', parts: [ { text: 'A later request' } ] },
+			] ),
+		};
+
+		await actions.retryLastMessage( 'missing-request' )( {
+			dispatch,
+			select,
+		} );
+
+		expect( dispatch.prepareMessageRetry ).not.toHaveBeenCalled();
+		expect( dispatch.streamMessage ).not.toHaveBeenCalled();
 	} );
 
 	test( 'retryLastMessage does nothing while another request is active', async () => {
@@ -574,6 +607,7 @@ describe( 'actions', () => {
 			truncateMessagesTo: jest.fn(),
 		};
 		const select = {
+			getCurrentSessionId: jest.fn( () => 17 ),
 			getPendingActionCard: jest.fn( () => ( {
 				type: 'resume_recoverable_job',
 				sessionId: 17,
@@ -2080,12 +2114,12 @@ describe( 'actions', () => {
 		expect( dispatch.appendMessage ).toHaveBeenCalledWith(
 			expect.objectContaining( {
 				role: 'system',
-				notice: {
+				notice: expect.objectContaining( {
 					type: 'account_action',
 					reason: 'credit_exhausted',
 					action: 'purchase_credits',
 					actionUrl: 'https://account.example.test/login',
-				},
+				} ),
 			} )
 		);
 		expect( dispatch.appendMessage ).toHaveBeenCalledTimes( 1 );
@@ -2804,6 +2838,45 @@ describe( 'reducer', () => {
 		} );
 		expect( state.currentSessionMessages ).toHaveLength( 1 );
 		expect( state.currentSessionMessages[ 0 ].parts[ 0 ].text ).toBe( 'a' );
+	} );
+
+	test( 'PREPARE_MESSAGE_RETRY preserves later queued turns only', () => {
+		const populated = {
+			...DEFAULT_STATE,
+			currentSessionMessages: [
+				{ role: 'user', requestId: 'failed' },
+				{ role: 'system', parts: [ { text: 'Credit exhausted' } ] },
+				{ role: 'user', requestId: 'later', queued: true },
+			],
+		};
+		const state = reducer(
+			populated,
+			actions.prepareMessageRetry( 'failed' )
+		);
+
+		expect( state.currentSessionMessages ).toEqual( [
+			{ role: 'user', requestId: 'failed' },
+			{ role: 'user', requestId: 'later', queued: true },
+		] );
+	} );
+
+	test( 'MARK_QUEUED_MESSAGE_STARTED activates only the dequeued turn', () => {
+		const populated = {
+			...DEFAULT_STATE,
+			currentSessionMessages: [
+				{ role: 'user', requestId: 'next', queued: true },
+				{ role: 'user', requestId: 'later', queued: true },
+			],
+		};
+		const state = reducer(
+			populated,
+			actions.markQueuedMessageStarted( 'next' )
+		);
+
+		expect( state.currentSessionMessages ).toEqual( [
+			{ role: 'user', requestId: 'next', queued: false },
+			{ role: 'user', requestId: 'later', queued: true },
+		] );
 	} );
 
 	test( 'SET_SEND_TIMESTAMP updates sendTimestamp', () => {

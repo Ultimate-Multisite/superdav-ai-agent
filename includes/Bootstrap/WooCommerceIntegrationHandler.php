@@ -253,7 +253,14 @@ final class WooCommerceIntegrationHandler {
 		}
 
 		try {
-			$ref    = new \ReflectionClass( $bridge_class );
+			$ref = new \ReflectionClass( $bridge_class );
+
+			if ( ! $ref->hasMethod( 'get_configurations' ) ) {
+				// WooCommerce internals changed (e.g. WC 11.3). Warn at most once per version.
+				$this->log_bridge_unavailable_once( 'AbilitiesRestBridge::get_configurations() does not exist.' );
+				return;
+			}
+
 			$method = $ref->getMethod( 'get_configurations' );
 
 			/** @var array<int, array<string, mixed>> $configurations */
@@ -265,14 +272,29 @@ final class WooCommerceIntegrationHandler {
 		} catch ( \ReflectionException $e ) {
 			// WooCommerce internals changed. Log and carry on — abilities simply
 			// won't be available via the WP AI Client SDK for this version.
-			if ( function_exists( 'wc_get_logger' ) ) {
-				wc_get_logger()->warning(
-				'sd-ai-agent: Could not reflect on WooCommerce AbilitiesRestBridge::get_configurations(). ' .
+			$this->log_bridge_unavailable_once( $e->getMessage() );
+		}
+	}
+
+	/**
+	 * Log a bridge-unavailable warning at most once per WooCommerce version.
+	 *
+	 * @param string $reason Reason the bridge could not be used.
+	 */
+	private function log_bridge_unavailable_once( string $reason ): void {
+		$version = defined( 'WC_VERSION' ) ? (string) WC_VERSION : 'unknown';
+		if ( get_option( 'sd_ai_agent_woo_bridge_warned' ) === $version ) {
+			return;
+		}
+		update_option( 'sd_ai_agent_woo_bridge_warned', $version, false );
+
+		if ( function_exists( 'wc_get_logger' ) ) {
+			wc_get_logger()->warning(
+				'sd-ai-agent: Could not use WooCommerce AbilitiesRestBridge::get_configurations(). ' .
 				'WooCommerce product/order abilities may not be available via wp_ai_client_prompt(). ' .
-				'Error: ' . $e->getMessage(),
-					array( 'source' => 'sd-ai-agent-woo-integration' )
-				);
-			}
+				'Reason: ' . $reason,
+				array( 'source' => 'sd-ai-agent-woo-integration' )
+			);
 		}
 	}
 

@@ -26,6 +26,17 @@ class UnifiedAdminMenu {
 
 	const SLUG       = 'sd-ai-agent';
 	const CAPABILITY = 'manage_options';
+	const ADMIN_ICON = 'sd-ai-agent/agent';
+
+	/** SVG used by the registered WordPress icon and legacy menu fallback. */
+	private const ADMIN_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><path d="M3 4.5A2.5 2.5 0 0 1 5.5 2h7A2.5 2.5 0 0 1 15 4.5v6a2.5 2.5 0 0 1-2.5 2.5H9l-3.8 3.2A.75.75 0 0 1 4 15.62V13A2.5 2.5 0 0 1 2 10.55V4.5h1Zm4.25 2.25a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm4.5 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2ZM16 1l.55 1.45L18 3l-1.45.55L16 5l-.55-1.45L14 3l1.45-.55L16 1Z"/></svg>';
+
+	/**
+	 * Whether this request already registered the icon collection.
+	 *
+	 * @var bool
+	 */
+	private static bool $icons_registered = false;
 
 	/**
 	 * Whether the native WP 7.0 Connectors page is available.
@@ -87,32 +98,33 @@ class UnifiedAdminMenu {
 	 * @return array
 	 */
 	public static function getMenuItems(): array {
-		$items = array(
+		$registered_icons = self::supportsRegisteredIcons();
+		$items            = array(
 			array(
 				'slug'       => 'chat',
 				'label'      => __( 'Chat', 'superdav-ai-agent' ),
-				'icon'       => 'dashicons-format-chat',
+				'icon'       => $registered_icons ? 'sd-ai-agent/chat' : 'dashicons-format-chat',
 				'position'   => 0,
 				'capability' => self::CAPABILITY,
 			),
 			array(
 				'slug'       => 'abilities',
 				'label'      => __( 'Abilities', 'superdav-ai-agent' ),
-				'icon'       => 'dashicons-admin-tools',
+				'icon'       => $registered_icons ? 'sd-ai-agent/tools' : 'dashicons-admin-tools',
 				'position'   => 10,
 				'capability' => self::CAPABILITY,
 			),
 			array(
 				'slug'       => 'changes',
 				'label'      => __( 'Changes', 'superdav-ai-agent' ),
-				'icon'       => 'dashicons-backup',
+				'icon'       => $registered_icons ? 'sd-ai-agent/changes' : 'dashicons-backup',
 				'position'   => 20,
 				'capability' => self::CAPABILITY,
 			),
 			array(
 				'slug'       => 'customer-conversations',
 				'label'      => __( 'Customer Conversations', 'superdav-ai-agent' ),
-				'icon'       => 'dashicons-admin-comments',
+				'icon'       => $registered_icons ? 'sd-ai-agent/conversations' : 'dashicons-admin-comments',
 				'position'   => 25,
 				'capability' => self::CAPABILITY,
 			),
@@ -125,7 +137,7 @@ class UnifiedAdminMenu {
 		$items[] = array(
 			'slug'       => 'settings',
 			'label'      => __( 'Settings', 'superdav-ai-agent' ),
-			'icon'       => 'dashicons-admin-settings',
+			'icon'       => $registered_icons ? 'sd-ai-agent/settings' : 'dashicons-admin-settings',
 			'position'   => 30,
 			'capability' => self::CAPABILITY,
 		);
@@ -137,13 +149,10 @@ class UnifiedAdminMenu {
 	 * Register the unified admin menu.
 	 */
 	public static function register(): void {
-		// Top-level menu.
-		// Pass the SVG as a base64 data URI so WordPress treats it as a
-		// background-image (class="svg") with background-size: 20px auto.
-		// URL-based icons are rendered as <img> tags which don't respect
-		// background-size and render fill="currentColor" as black.
-		$icon_svg = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="#fff"><text x="9" y="18" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,\'Segoe UI\',Arial,sans-serif" font-size="16" font-weight="800" letter-spacing="-0.5">AI</text><path d="M15 1.5l.7 2.1 2.1.7-2.1.7-.7 2.1-.7-2.1-2.1-.7 2.1-.7z"/><path d="M3 1l.35 1.05 1.05.35-1.05.35L3 3.8l-.35-1.05-1.05-.35 1.05-.35z"/><path d="M19 10l.3.9.9.3-.9.3-.3.9-.3-.9-.9-.3.9-.3z"/></svg>';
-		$icon_uri = 'data:image/svg+xml;base64,' . base64_encode( $icon_svg ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
+		self::registerAdminIcons();
+		$icon = self::supportsRegisteredIcons()
+			? self::ADMIN_ICON
+			: 'data:image/svg+xml;base64,' . base64_encode( self::ADMIN_ICON_SVG ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
 
 		add_menu_page(
 			__( 'SD AI Agent', 'superdav-ai-agent' ),
@@ -151,7 +160,7 @@ class UnifiedAdminMenu {
 			self::CAPABILITY,
 			self::SLUG,
 			array( __CLASS__, 'render' ),
-			$icon_uri,
+			$icon,
 			30 // Position after Dashboard
 		);
 
@@ -173,6 +182,51 @@ class UnifiedAdminMenu {
 		// Hook for enqueuing assets.
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueueAssets' ) );
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueueCommands' ) );
+	}
+
+	/** Whether WordPress can render namespaced icons in the admin menu. */
+	public static function supportsRegisteredIcons(): bool {
+		global $wp_version;
+
+		return version_compare( $wp_version, '7.2-alpha1', '>=' )
+			&& function_exists( 'wp_register_icon_collection' )
+			&& function_exists( 'wp_register_icon' );
+	}
+
+	/** Register the private SVG collection used by the plugin admin UI. */
+	private static function registerAdminIcons(): void {
+		if ( self::$icons_registered || ! self::supportsRegisteredIcons() ) {
+			return;
+		}
+
+		wp_register_icon_collection(
+			'sd-ai-agent',
+			array(
+				'label'  => __( 'SD AI Agent', 'superdav-ai-agent' ),
+				'public' => false,
+			)
+		);
+
+		$icons = array(
+			'agent'         => self::ADMIN_ICON_SVG,
+			'chat'          => self::ADMIN_ICON_SVG,
+			'tools'         => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><path d="M12.7 2.2a5 5 0 0 0-5.9 6.6l-4.4 4.4a2.7 2.7 0 1 0 3.8 3.8l4.4-4.4a5 5 0 0 0 6.6-5.9l-2.8 2.8-2.1-.5-.5-2.1 2.8-2.8a5 5 0 0 0-1.9-1.9Z"/></svg>',
+			'changes'       => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><path d="M10 2a8 8 0 1 1-7.4 5H5a5.75 5.75 0 1 0 1.2-1.7L8 7H2V1l2.5 2.5A8 8 0 0 1 10 2Zm-1 4h2v4.4l3 1.8-1 1.7-4-2.4V6Z"/></svg>',
+			'conversations' => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><path d="M3 3h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H8l-4 3v-3H3a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm13 4h1a2 2 0 0 1 2 2v7h-2v2l-3-2H9v-1h4a4 4 0 0 0 4-4V7Z"/></svg>',
+			'settings'      => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><path d="m12.2 2 .5 2a7 7 0 0 1 1.2.7l2-.6 1.1 1.8-1.5 1.5c.1.4.2.9.2 1.4l1.5 1.5-1.1 1.8-2-.6a7 7 0 0 1-1.2.7l-.5 2H10l-.5-2a7 7 0 0 1-1.2-.7l-2 .6-1.1-1.8 1.5-1.5a6 6 0 0 1 0-1.4L5.2 5.9l1.1-1.8 2 .6A7 7 0 0 1 9.5 4l.5-2h2.2ZM11.1 6.5a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2Z"/></svg>',
+		);
+
+		foreach ( $icons as $name => $content ) {
+			wp_register_icon(
+				'sd-ai-agent/' . $name,
+				array(
+					'label'   => __( 'SD AI Agent', 'superdav-ai-agent' ),
+					'content' => $content,
+				)
+			);
+		}
+
+		self::$icons_registered = true;
 	}
 
 	/**

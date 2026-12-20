@@ -189,4 +189,63 @@ final class AbilitiesHandler {
 		CustomPostTypeAbilities::restore_persisted_post_types();
 		CustomTaxonomyAbilities::restore_persisted_taxonomies();
 	}
+
+	/**
+	 * Register the script module that supplies Entity Action callbacks.
+	 *
+	 * The Entity Actions API is new in WordPress 7.2. Keeping both function
+	 * guards here makes this integration a complete no-op on WordPress 7.0 and
+	 * 7.1 rather than loading a module those versions cannot consume.
+	 */
+	#[Action( tag: 'init', priority: 10 )]
+	public function register_entity_actions_module(): void {
+		if ( ! function_exists( 'wp_register_entity_actions' ) || ! function_exists( 'wp_register_script_module' ) ) {
+			return;
+		}
+
+		$asset_path = SD_AI_AGENT_DIR . '/build/entity-actions.js';
+		if ( ! file_exists( $asset_path ) ) {
+			return;
+		}
+
+		wp_register_script_module(
+			'@sd-ai-agent/entity-actions',
+			SD_AI_AGENT_URL . 'build/entity-actions.js',
+			array(),
+			(string) filemtime( $asset_path )
+		);
+	}
+
+	/** Register AI actions for posts and pages on WordPress 7.2 and later. */
+	#[Action( tag: 'wp_entity_actions_api_init', priority: 10 )]
+	public function register_entity_actions(): void {
+		if ( ! function_exists( 'wp_register_entity_actions' ) ) {
+			return;
+		}
+
+		$actions = array(
+			array(
+				'id'           => 'sd-ai-agent/summarise',
+				'label'        => __( 'Summarise with AI', 'superdav-ai-agent' ),
+				'supportsBulk' => false,
+			),
+			array(
+				'id'           => 'sd-ai-agent/generate-excerpt',
+				'label'        => __( 'Generate excerpt with AI', 'superdav-ai-agent' ),
+				'supportsBulk' => false,
+			),
+			array(
+				'id'           => 'sd-ai-agent/rewrite-title',
+				'label'        => __( 'Rewrite title with AI', 'superdav-ai-agent' ),
+				'supportsBulk' => false,
+			),
+		);
+
+		if ( current_user_can( 'edit_posts' ) ) {
+			wp_register_entity_actions( 'sd-ai-agent', 'postType', 'post', $actions, '@sd-ai-agent/entity-actions' );
+		}
+		if ( current_user_can( 'edit_pages' ) ) {
+			wp_register_entity_actions( 'sd-ai-agent', 'postType', 'page', $actions, '@sd-ai-agent/entity-actions' );
+		}
+	}
 }

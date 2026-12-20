@@ -1,8 +1,10 @@
 const defaultConfig = require( '@wordpress/scripts/config/webpack.config' );
+const DependencyExtractionWebpackPlugin = require( '@wordpress/dependency-extraction-webpack-plugin' );
 const path = require( 'path' );
 
-module.exports = {
+const standardConfig = {
 	...defaultConfig,
+	name: 'standard',
 	entry: {
 		'admin-page': path.resolve(
 			process.cwd(),
@@ -41,3 +43,31 @@ module.exports = {
 		),
 	},
 };
+
+const entityActionsConfig = {
+	name: 'entity-actions',
+	dependencies: [ 'standard' ],
+	mode: defaultConfig.mode,
+	entry: {
+		'entity-actions': path.resolve(
+			process.cwd(),
+			'src/entity-actions',
+			'index.js'
+		),
+	},
+	experiments: {
+		outputModule: true,
+	},
+	output: {
+		path: defaultConfig.output.path,
+		filename: '[name].js',
+		clean: false,
+		library: {
+			type: 'module',
+		},
+		module: true,
+	},
+	plugins: [ new DependencyExtractionWebpackPlugin() ],
+};
+
+module.exports = [ standardConfig, entityActionsConfig ];

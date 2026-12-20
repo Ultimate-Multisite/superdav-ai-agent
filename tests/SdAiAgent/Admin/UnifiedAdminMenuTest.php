@@ -146,6 +146,22 @@ class UnifiedAdminMenuTest extends WP_UnitTestCase {
 		}
 	}
 
+	/** WordPress 7.2 uses namespaced SVG icons instead of Dashicons. */
+	public function test_get_menu_items_use_registered_icons_on_wp_72(): void {
+		global $wp_version;
+		$original = $wp_version;
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Test-only override.
+		$wp_version = '7.2';
+
+		$items = UnifiedAdminMenu::getMenuItems();
+
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Test-only override.
+		$wp_version = $original;
+		foreach ( $items as $item ) {
+			$this->assertStringStartsWith( 'sd-ai-agent/', $item['icon'] );
+		}
+	}
+
 	/**
 	 * Test each menu item capability is manage_options.
 	 */

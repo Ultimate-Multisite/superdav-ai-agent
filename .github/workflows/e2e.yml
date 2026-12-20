@@ -36,10 +36,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pin the required browser-ability coverage to WordPress 7.0-RC2. The
-        # final 7.0 and moving trunk builds do not reliably load
-        # @wordpress/core-abilities on admin pages.
-        wp: ['7.0-RC2']
+        # Keep the 7.0 compatibility floor and exercise the current 7.2 editor
+        # APIs, including Entity Actions and registered SVG admin icons.
+        wp: ['7.0-RC2', '7.2']
         # 3 shards split 13 spec files into ~4-5 files each. With the 90-min
         # job timeout, each shard has ample headroom even with 2 retries.
         shard: [1, 2, 3]
@@ -50,6 +49,12 @@ jobs:
             # 1 worker: shard 1 still showed login and SPA-render timeouts
             # with 2 workers on GitHub-hosted runners under WordPress 7.0 load.
             playwright_workers: '1'
+            install_version: '7.0-RC2'
+          - wp: '7.2'
+            wp_env_port: '8890'
+            wp_env_override: '{"core":"WordPress/WordPress#7.2"}'
+            playwright_workers: '1'
+            install_version: '7.2'
 
     steps:
       - name: Checkout code
@@ -163,14 +168,14 @@ jobs:
             exit 1
           fi
 
-      - name: Install required WordPress 7.0-RC2 browser Abilities API build
-        # wp-env bootstraps from the stable source tree, then WP-CLI installs
-        # the RC2 build where @wordpress/core-abilities is loaded in wp-admin.
+      - name: Install required WordPress build
+        # wp-env bootstraps from the source tree, then WP-CLI installs the
+        # exact matrix version used by the browser suite.
         # `--` keeps wp-env from consuming WP-CLI's `--version` option.
         run: |
-          pnpm exec wp-env run cli -- wp core update --version=7.0-RC2 --force
+          pnpm exec wp-env run cli -- wp core update --version=${{ matrix.install_version }} --force
           pnpm exec wp-env run cli -- wp core update-db
-          pnpm exec wp-env run cli -- wp core version | grep -x '7.0-RC2'
+          pnpm exec wp-env run cli -- wp core version | grep -x '${{ matrix.install_version }}'
         env:
           WP_ENV_HOME: /tmp/wp-env
 

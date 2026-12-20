@@ -119,6 +119,24 @@ class AbilityVisibilityTest extends WP_UnitTestCase {
 		);
 	}
 
+	/** Core read abilities remain chat-visible but stay private to MCP. */
+	public function test_core_read_ability_is_chat_visible_but_mcp_private(): void {
+		$ability = $this->make_ability(
+			'core/content-query',
+			array(
+				'category' => 'core',
+				'meta'     => array(
+					'mcp' => array( 'public' => false ),
+				),
+			)
+		);
+
+		$this->assertTrue( AbilityVisibility::for_ai_chat( $ability ) );
+		$this->assertFalse( AbilityVisibility::for_mcp( $ability ) );
+		$this->assertTrue( AbilityVisibility::is_core_chat_read_ability( 'core/settings-get' ) );
+		$this->assertFalse( AbilityVisibility::is_core_chat_read_ability( 'core/unknown' ) );
+	}
+
 	/**
 	 * Flat `meta.mcp_public === false` alias is honoured.
 	 */

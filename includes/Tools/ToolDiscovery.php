@@ -64,6 +64,9 @@ class ToolDiscovery {
 	public const DEFAULT_TIER_1 = array(
 		'sd-ai-agent/ability-search',
 		'sd-ai-agent/ability-call',
+		// WordPress 7.2's permission-aware content reader progressively replaces
+		// the broad plugin query for common exact filters when it is registered.
+		'core/content-query',
 		// Memory + skill + knowledge are registered under the canonical
 		// `sd-ai-agent/` ability prefix by their feature classes.
 		'sd-ai-agent/memory-save',
@@ -245,7 +248,24 @@ class ToolDiscovery {
 	 * @param string $ability_id Ability ID.
 	 */
 	private static function current_user_can_run( string $ability_id ): bool {
-		if ( self::is_anonymous_ability_mode() || current_user_can( 'manage_options' ) ) {
+		if ( self::is_anonymous_ability_mode() ) {
+			return true;
+		}
+
+		if ( AbilityVisibility::is_core_chat_read_ability( $ability_id ) ) {
+			if ( ! function_exists( 'wp_has_ability' ) || ! function_exists( 'wp_get_ability' ) || ! wp_has_ability( $ability_id ) ) {
+				return false;
+			}
+
+			$ability = wp_get_ability( $ability_id );
+			if ( ! $ability instanceof \WP_Ability || ! method_exists( $ability, 'check_permissions' ) ) {
+				return false;
+			}
+
+			return true === call_user_func( array( $ability, 'check_permissions' ) );
+		}
+
+		if ( current_user_can( 'manage_options' ) ) {
 			return true;
 		}
 
@@ -496,7 +516,7 @@ class ToolDiscovery {
 				continue;
 			}
 
-			if ( ! self::is_anonymous_ability_mode() && ! RolePermissions::current_user_can_use_ability( $name ) ) {
+			if ( ! self::is_anonymous_ability_mode() && ! AbilityVisibility::is_core_chat_read_ability( $name ) && ! RolePermissions::current_user_can_use_ability( $name ) ) {
 				continue;
 			}
 
@@ -1337,7 +1357,7 @@ class ToolDiscovery {
 			if ( 'disabled' === ( $perms[ $ability->get_name() ] ?? 'auto' ) ) {
 				continue;
 			}
-			if ( ! self::is_anonymous_ability_mode() && ! RolePermissions::current_user_can_use_ability( $ability->get_name() ) ) {
+			if ( ! self::is_anonymous_ability_mode() && ! AbilityVisibility::is_core_chat_read_ability( $ability->get_name() ) && ! RolePermissions::current_user_can_use_ability( $ability->get_name() ) ) {
 				continue;
 			}
 			if ( ! self::current_user_can_run( $ability->get_name() ) ) {

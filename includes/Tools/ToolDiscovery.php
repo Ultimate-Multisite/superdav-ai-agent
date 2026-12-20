@@ -995,7 +995,7 @@ class ToolDiscovery {
 			);
 		}
 
-		if ( ! self::is_anonymous_ability_mode() && ! RolePermissions::current_user_can_use_ability( $ability_id ) ) {
+		if ( ! self::is_anonymous_ability_mode() && ! AbilityVisibility::is_core_chat_read_ability( $ability_id ) && ! RolePermissions::current_user_can_use_ability( $ability_id ) ) {
 			return new WP_Error(
 				'ability_forbidden',
 				sprintf(

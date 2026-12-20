@@ -77,23 +77,23 @@ class CustomPostTypeAbilities {
 				'input_schema'        => [
 					'type'       => 'object',
 					'properties' => [
-						'post_type'           => [
+						'post_type'         => [
 							'type'        => 'string',
 							'description' => 'The post type slug (max 20 characters, lowercase letters, numbers, and hyphens only). Example: "portfolio", "event", "product-review".',
 						],
-						'singular'            => [
+						'singular'          => [
 							'type'        => 'string',
 							'description' => 'Singular label for the post type (e.g. "Portfolio Item").',
 						],
-						'plural'              => [
+						'plural'            => [
 							'type'        => 'string',
 							'description' => 'Plural label for the post type (e.g. "Portfolio Items").',
 						],
-						'public'              => [
+						'public'            => [
 							'type'        => 'boolean',
 							'description' => 'Whether the post type is publicly accessible (default: true).',
 						],
-						'show_in_rest'        => [
+						'show_in_rest'      => [
 							'type'        => 'boolean',
 							'description' => 'Whether to expose the post type in the REST API / block editor (default: true).',
 						],
@@ -101,20 +101,20 @@ class CustomPostTypeAbilities {
 							'type'        => 'boolean',
 							'description' => 'Whether WordPress core read abilities may query this post type (default: false). Available on WordPress 7.2+ and harmless on older versions.',
 						],
-						'hierarchical'        => [
+						'hierarchical'      => [
 							'type'        => 'boolean',
 							'description' => 'Whether the post type is hierarchical like pages (default: false).',
 						],
-						'menu_icon'           => [
+						'menu_icon'         => [
 							'type'        => 'string',
 							'description' => 'Dashicons class for the admin menu icon (e.g. "dashicons-portfolio"). Defaults to "dashicons-admin-post".',
 						],
-						'supports'            => [
+						'supports'          => [
 							'type'        => 'array',
 							'description' => 'Features the post type supports. Defaults to ["title","editor","thumbnail","excerpt","custom-fields"]. Options: "title","editor","author","thumbnail","excerpt","trackbacks","custom-fields","comments","revisions","page-attributes","post-formats".',
 							'items'       => [ 'type' => 'string' ],
 						],
-						'description'         => [
+						'description'       => [
 							'type'        => 'string',
 							'description' => 'A short descriptive summary of what the post type is.',
 						],
@@ -124,16 +124,16 @@ class CustomPostTypeAbilities {
 				'output_schema'       => [
 					'type'       => 'object',
 					'properties' => [
-						'post_type'           => [ 'type' => 'string' ],
-						'singular'            => [ 'type' => 'string' ],
-						'plural'              => [ 'type' => 'string' ],
-						'public'              => [ 'type' => 'boolean' ],
-						'show_in_rest'        => [ 'type' => 'boolean' ],
+						'post_type'         => [ 'type' => 'string' ],
+						'singular'          => [ 'type' => 'string' ],
+						'plural'            => [ 'type' => 'string' ],
+						'public'            => [ 'type' => 'boolean' ],
+						'show_in_rest'      => [ 'type' => 'boolean' ],
 						'show_in_abilities' => [ 'type' => 'boolean' ],
-						'hierarchical'        => [ 'type' => 'boolean' ],
-						'menu_icon'           => [ 'type' => 'string' ],
-						'supports'            => [ 'type' => 'array' ],
-						'persisted'           => [ 'type' => 'boolean' ],
+						'hierarchical'      => [ 'type' => 'boolean' ],
+						'menu_icon'         => [ 'type' => 'string' ],
+						'supports'          => [ 'type' => 'array' ],
+						'persisted'         => [ 'type' => 'boolean' ],
 					],
 				],
 				'meta'                => [
@@ -237,15 +237,15 @@ class CustomPostTypeAbilities {
 	 * @return array<string, mixed>|WP_Error
 	 */
 	public static function handle_register_post_type( array $input ) {
-		$post_type        = sanitize_key( $input['post_type'] ?? '' );
-		$singular         = sanitize_text_field( $input['singular'] ?? '' );
-		$plural           = sanitize_text_field( $input['plural'] ?? '' );
-		$public           = isset( $input['public'] ) ? (bool) $input['public'] : true;
-		$show_in_rest     = isset( $input['show_in_rest'] ) ? (bool) $input['show_in_rest'] : true;
+		$post_type         = sanitize_key( $input['post_type'] ?? '' );
+		$singular          = sanitize_text_field( $input['singular'] ?? '' );
+		$plural            = sanitize_text_field( $input['plural'] ?? '' );
+		$public            = isset( $input['public'] ) ? (bool) $input['public'] : true;
+		$show_in_rest      = isset( $input['show_in_rest'] ) ? (bool) $input['show_in_rest'] : true;
 		$show_in_abilities = isset( $input['show_in_abilities'] ) ? (bool) $input['show_in_abilities'] : false;
-		$hierarchical     = isset( $input['hierarchical'] ) ? (bool) $input['hierarchical'] : false;
-		$menu_icon        = sanitize_text_field( $input['menu_icon'] ?? 'dashicons-admin-post' );
-		$description      = sanitize_text_field( $input['description'] ?? '' );
+		$hierarchical      = isset( $input['hierarchical'] ) ? (bool) $input['hierarchical'] : false;
+		$menu_icon         = sanitize_text_field( $input['menu_icon'] ?? 'dashicons-admin-post' );
+		$description       = sanitize_text_field( $input['description'] ?? '' );
 
 		$default_supports = [ 'title', 'editor', 'thumbnail', 'excerpt', 'custom-fields' ];
 		$supports         = isset( $input['supports'] ) && is_array( $input['supports'] )
@@ -306,15 +306,15 @@ class CustomPostTypeAbilities {
 		];
 
 		$args = [
-			'labels'              => $labels,
-			'description'         => $description,
-			'public'              => $public,
-			'show_in_rest'        => $show_in_rest,
+			'labels'            => $labels,
+			'description'       => $description,
+			'public'            => $public,
+			'show_in_rest'      => $show_in_rest,
 			'show_in_abilities' => $show_in_abilities,
-			'hierarchical'        => $hierarchical,
-			'menu_icon'           => $menu_icon,
-			'supports'            => $supports,
-			'rewrite'             => [ 'slug' => $post_type ],
+			'hierarchical'      => $hierarchical,
+			'menu_icon'         => $menu_icon,
+			'supports'          => $supports,
+			'rewrite'           => [ 'slug' => $post_type ],
 		];
 
 		// @phpstan-ignore-next-line
@@ -330,16 +330,16 @@ class CustomPostTypeAbilities {
 		update_option( self::OPTION_KEY, $stored, false );
 
 		return [
-			'post_type'           => $post_type,
-			'singular'            => $singular,
-			'plural'              => $plural,
-			'public'              => $public,
-			'show_in_rest'        => $show_in_rest,
+			'post_type'         => $post_type,
+			'singular'          => $singular,
+			'plural'            => $plural,
+			'public'            => $public,
+			'show_in_rest'      => $show_in_rest,
 			'show_in_abilities' => $show_in_abilities,
-			'hierarchical'        => $hierarchical,
-			'menu_icon'           => $menu_icon,
-			'supports'            => $supports,
-			'persisted'           => true,
+			'hierarchical'      => $hierarchical,
+			'menu_icon'         => $menu_icon,
+			'supports'          => $supports,
+			'persisted'         => true,
 		];
 	}
 

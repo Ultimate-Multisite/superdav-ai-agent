@@ -341,21 +341,19 @@ class ToolDiscoveryTest extends WP_UnitTestCase {
 			$this->markTestSkipped( 'wp_has_ability() is unavailable.' );
 		}
 
-		if ( wp_has_ability( 'core/settings-get' ) ) {
-			$this->markTestSkipped( 'Use WordPress core integration coverage for its registered settings ability.' );
+		if ( ! wp_has_ability( 'core/settings-get' ) ) {
+			$this->register_test_ability(
+				'core/settings-get',
+				array(
+					'label'               => 'Get Settings',
+					'description'         => 'Read registered settings.',
+					'category'            => 'core',
+					'meta'                => array( 'mcp' => array( 'public' => false ) ),
+					'execute_callback'    => '__return_true',
+					'permission_callback' => static fn(): bool => current_user_can( 'manage_options' ),
+				)
+			);
 		}
-
-		$this->register_test_ability(
-			'core/settings-get',
-			array(
-				'label'               => 'Get Settings',
-				'description'         => 'Read registered settings.',
-				'category'            => 'core',
-				'meta'                => array( 'mcp' => array( 'public' => false ) ),
-				'execute_callback'    => '__return_true',
-				'permission_callback' => static fn(): bool => current_user_can( 'manage_options' ),
-			)
-		);
 
 		$subscriber_id = self::factory()->user->create( array( 'role' => 'subscriber' ) );
 		wp_set_current_user( $subscriber_id );

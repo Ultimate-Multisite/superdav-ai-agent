@@ -28,6 +28,7 @@ use SdAiAgent\Core\AbilityVisibility;
 use SdAiAgent\Core\InstructionsAddendum;
 use SdAiAgent\Core\RevisionGuard;
 use SdAiAgent\Core\Settings;
+use SdAiAgent\Infrastructure\WordPress\Abilities\AbilityJsonPreparer;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -292,7 +293,10 @@ final class McpController extends XWP_REST_Controller {
 			return self::tool_error_response( $tool_name, $result );
 		}
 
-		$text = is_string( $result ) ? $result : wp_json_encode( $result );
+		// WordPress 7.2+: keep `{}` for empty schema-declared objects. The raw
+		// $result is still used below for ETag extraction.
+		$prepared = AbilityJsonPreparer::prepare_result( $result, $ability );
+		$text     = is_string( $prepared ) ? $prepared : wp_json_encode( $prepared );
 
 		$response = new WP_REST_Response(
 			[

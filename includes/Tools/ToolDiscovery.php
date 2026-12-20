@@ -1128,7 +1128,9 @@ class ToolDiscovery {
 		$response = array(
 			'ability' => $ability_id,
 			'success' => true,
-			'result'  => $result,
+			// WordPress 7.2+: prepare with the target ability's output schema;
+			// the outer ability-call schema cannot describe nested shapes.
+			'result'  => \SdAiAgent\Infrastructure\WordPress\Abilities\AbilityJsonPreparer::prepare_result( $result, $ability ),
 		);
 
 		// Auto-attach skill content for category-specific abilities the first

@@ -11,6 +11,8 @@ declare(strict_types=1);
 namespace SdAiAgent\Infrastructure\WordPress\Abilities;
 
 use SdAiAgent\Abilities\AbstractAbility;
+use SdAiAgent\Abilities\ToolCapabilities;
+use SdAiAgent\Core\Settings;
 use SdAiAgent\Infrastructure\Schema\EmptyJsonObject;
 use SdAiAgent\Infrastructure\Schema\SchemaNormalizer;
 use XWP\DI\Decorators\Filter;
@@ -42,11 +44,16 @@ final class AbilitySchemaFilter {
 	 * Missing `input_schema` is backfilled with a permissive empty-object
 	 * schema so downstream LLM validators never see a bare array.
 	 *
-	 * @param array<string,mixed> $args Ability registration args.
+	 * On WordPress 7.2+, mapped first-party abilities also receive their static
+	 * core-capability anchors. The permission callback remains in place for
+	 * compatibility and input-specific checks.
+	 *
+	 * @param array<string,mixed> $args         Ability registration args.
+	 * @param string              $ability_name Namespaced ability name.
 	 * @return array<string,mixed> Args with a draft-2020-12-compatible input_schema.
 	 */
 	#[Filter( tag: 'wp_register_ability_args', priority: 10 )]
-	public function normalize_ability_args( array $args ): array {
+	public function normalize_ability_args( array $args, string $ability_name = '' ): array {
 		if (
 			! isset( $args['category'] )
 			&& isset( $args['ability_class'] )
@@ -61,10 +68,42 @@ final class AbilitySchemaFilter {
 				'type'       => 'object',
 				'properties' => new EmptyJsonObject(),
 			);
-			return $args;
+		} else {
+			$args['input_schema'] = SchemaNormalizer::normalize( $args['input_schema'] );
 		}
 
-		$args['input_schema'] = SchemaNormalizer::normalize( $args['input_schema'] );
+		if (
+			'' !== $ability_name
+			&& str_starts_with( $ability_name, 'sd-ai-agent/' )
+			&& method_exists( \WP_Ability::class, 'get_required_capabilities' )
+			&& ! $this->is_public_chat_ability( $ability_name )
+		) {
+			$capabilities = ToolCapabilities::resolve_declared_core_caps( $ability_name );
+			if ( ! empty( $capabilities ) ) {
+				$args['required_capabilities'] = $capabilities;
+			}
+		}
+
 		return $args;
+	}
+
+	/**
+	 * Whether an ability can be exposed to anonymous public chat.
+	 *
+	 * Static core capability declarations would reject anonymous callers before
+	 * the existing public-chat permission path runs. Registration happens on
+	 * every request, so the saved allowlist is resolved alongside the ability.
+	 *
+	 * @param string $ability_name Namespaced ability name.
+	 */
+	private function is_public_chat_ability( string $ability_name ): bool {
+		$settings = get_option( Settings::OPTION_NAME, array() );
+		$allowed  = is_array( $settings ) && isset( $settings['public_chat_allowed_abilities'] ) && is_array( $settings['public_chat_allowed_abilities'] )
+			? $settings['public_chat_allowed_abilities']
+			: array();
+
+		$allowed[] = 'sd-ai-agent/knowledge-search';
+
+		return in_array( $ability_name, array_filter( $allowed, 'is_string' ), true );
 	}
 }

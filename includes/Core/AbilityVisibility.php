@@ -76,6 +76,24 @@ use WP_Ability;
 final class AbilityVisibility {
 
 	/**
+	 * Core read abilities that are safe to expose to the authenticated chat.
+	 *
+	 * WordPress marks these abilities private for generic MCP discovery. The
+	 * chat surface may still use them because it executes as the current user
+	 * and each ability re-checks its own permission callback.
+	 *
+	 * @var string[]
+	 */
+	public const CORE_CHAT_READ_ABILITIES = array(
+		'core/content-query',
+		'core/users-query',
+		'core/settings-get',
+		'core/get-site-info',
+		'core/get-user-info',
+		'core/get-environment-info',
+	);
+
+	/**
 	 * Classification result: declared public via `meta.mcp.public === true`.
 	 */
 	public const CLASSIFICATION_PUBLIC_EXPLICIT = 'public-explicit';
@@ -112,7 +130,22 @@ final class AbilityVisibility {
 	 *              the system-prompt manifest.
 	 */
 	public static function for_ai_chat( WP_Ability $ability ): bool {
+		if ( self::is_core_chat_read_ability( $ability->get_name() ) ) {
+			$meta = $ability->get_meta();
+			return ! is_array( $meta ) || empty( $meta['ai_hidden'] );
+		}
+
 		return self::is_public_classification( self::classify( $ability ) );
+	}
+
+	/**
+	 * Whether an ability is one of WordPress core's authenticated read tools.
+	 *
+	 * @param string $ability_name Ability identifier.
+	 * @return bool
+	 */
+	public static function is_core_chat_read_ability( string $ability_name ): bool {
+		return in_array( $ability_name, self::CORE_CHAT_READ_ABILITIES, true );
 	}
 
 	/**

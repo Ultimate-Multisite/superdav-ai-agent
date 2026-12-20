@@ -34,7 +34,7 @@ class ListOptionsAbility extends AbstractAbility {
 	}
 
 	protected function description(): string {
-		return __( 'List WordPress options with optional prefix filtering. Returns option names and values (truncated for large values). Useful for discovering plugin/theme settings.', 'superdav-ai-agent' );
+		return __( 'List WordPress options with optional prefix filtering. On WordPress 7.2+, prefer core/settings-get for exact registered settings; use this ability to discover names by prefix or inspect plugin/theme options that core does not expose. Values are truncated and secret options are omitted.', 'superdav-ai-agent' );
 	}
 
 	protected function input_schema(): array {

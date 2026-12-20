@@ -44,7 +44,7 @@ class UserAbilities {
 			'sd-ai-agent/list-users',
 			[
 				'label'               => __( 'List Users', 'superdav-ai-agent' ),
-				'description'         => __( 'List WordPress users with optional filtering by role, search term, or number. Returns ID, login, email, display name, roles, and registration date.', 'superdav-ai-agent' ),
+				'description'         => __( 'List WordPress users with optional filtering by role, search term, or number. On WordPress 7.2+, prefer core/users-query for exact user or role filters; use this ability for partial search across login, email, URL, or display name. Returns ID, login, email, display name, roles, and registration date.', 'superdav-ai-agent' ),
 				'category'            => 'sd-ai-agent',
 				'input_schema'        => [
 					'type'       => 'object',

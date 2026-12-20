@@ -312,6 +312,56 @@ class ToolDiscoveryTest extends WP_UnitTestCase {
 		$this->assertContains( 'sd-ai-agent/create-post', $tier_1 );
 	}
 
+	/** WordPress 7.2 core content querying is promoted when registered. */
+	public function test_tier_1_includes_registered_core_content_query(): void {
+		if ( ! function_exists( 'wp_has_ability' ) ) {
+			$this->markTestSkipped( 'wp_has_ability() is unavailable.' );
+		}
+
+		if ( ! wp_has_ability( 'core/content-query' ) ) {
+			$this->register_test_ability(
+				'core/content-query',
+				array(
+					'label'               => 'Query Content',
+					'description'         => 'Query content with exact filters.',
+					'category'            => 'core',
+					'meta'                => array( 'mcp' => array( 'public' => false ) ),
+					'execute_callback'    => '__return_true',
+					'permission_callback' => '__return_true',
+				)
+			);
+		}
+
+		$this->assertContains( 'core/content-query', ToolDiscovery::tier_1_for_run() );
+	}
+
+	/** Core settings discovery honours the core ability's own capability gate. */
+	public function test_core_settings_get_is_hidden_when_permission_callback_denies_user(): void {
+		if ( ! function_exists( 'wp_has_ability' ) ) {
+			$this->markTestSkipped( 'wp_has_ability() is unavailable.' );
+		}
+
+		if ( ! wp_has_ability( 'core/settings-get' ) ) {
+			$this->register_test_ability(
+				'core/settings-get',
+				array(
+					'label'               => 'Get Settings',
+					'description'         => 'Read registered settings.',
+					'category'            => 'core',
+					'meta'                => array( 'mcp' => array( 'public' => false ) ),
+					'execute_callback'    => '__return_true',
+					'permission_callback' => static fn(): bool => current_user_can( 'manage_options' ),
+				)
+			);
+		}
+
+		$subscriber_id = self::factory()->user->create( array( 'role' => 'subscriber' ) );
+		wp_set_current_user( $subscriber_id );
+
+		$result = ToolDiscovery::handle_ability_search( array( 'query' => 'select:core/settings-get' ) );
+		$this->assertNotContains( 'core/settings-get', array_column( $result['results'], 'id' ) );
+	}
+
 	public function test_fresh_tier_1_schema_payload_stays_within_budget(): void {
 		$tier_1 = ToolDiscovery::tier_1_for_run();
 		$payload = array();

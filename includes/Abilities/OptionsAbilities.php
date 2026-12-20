@@ -179,7 +179,7 @@ class OptionsAbilities {
 			'sd-ai-agent/get-option',
 			[
 				'label'         => __( 'Get Option', 'superdav-ai-agent' ),
-				'description'   => __( 'Read a WordPress option by name. Returns the stored value or a default if the option does not exist.', 'superdav-ai-agent' ),
+				'description'   => __( 'Read a WordPress option by name. On WordPress 7.2+, prefer core/settings-get for settings registered for ability access; use this ability for an exact option name that core/settings-get does not expose. Secret options remain blocked.', 'superdav-ai-agent' ),
 				'ability_class' => GetOptionAbility::class,
 			]
 		);
@@ -206,7 +206,7 @@ class OptionsAbilities {
 			'sd-ai-agent/list-options',
 			[
 				'label'         => __( 'List Options', 'superdav-ai-agent' ),
-				'description'   => __( 'List WordPress options with optional prefix filtering. Returns option names and values (truncated for large values). Useful for discovering plugin/theme settings.', 'superdav-ai-agent' ),
+				'description'   => __( 'List WordPress options with optional prefix filtering. On WordPress 7.2+, prefer core/settings-get for exact registered settings; use this ability to discover names by prefix or inspect plugin/theme options that core does not expose. Values are truncated and secret options are omitted.', 'superdav-ai-agent' ),
 				'ability_class' => ListOptionsAbility::class,
 			]
 		);

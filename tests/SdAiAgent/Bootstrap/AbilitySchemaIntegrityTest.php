@@ -125,6 +125,32 @@ class AbilitySchemaIntegrityTest extends WP_UnitTestCase {
 		);
 	}
 
+	/** The post-type ability persists the WordPress 7.2 ability opt-in flag. */
+	public function test_register_post_type_passes_through_show_in_abilities(): void {
+		$post_type = 'sd_agent_ability';
+
+		try {
+			$result = CustomPostTypeAbilities::handle_register_post_type(
+				array(
+					'post_type'        => $post_type,
+					'singular'         => 'Ability Item',
+					'plural'           => 'Ability Items',
+					'show_in_abilities' => true,
+				)
+			);
+
+			$this->assertIsArray( $result );
+			$this->assertTrue( $result['show_in_abilities'] );
+			$stored = get_option( CustomPostTypeAbilities::OPTION_KEY, array() );
+			$this->assertTrue( $stored[ $post_type ]['show_in_abilities'] );
+		} finally {
+			if ( post_type_exists( $post_type ) ) {
+				unregister_post_type( $post_type );
+			}
+			delete_option( CustomPostTypeAbilities::OPTION_KEY );
+		}
+	}
+
 	/**
 	 * Recursively walk a schema and return paths of properties missing 'type'.
 	 *

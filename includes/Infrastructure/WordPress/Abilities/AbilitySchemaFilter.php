@@ -103,7 +103,8 @@ final class AbilitySchemaFilter {
 			: array();
 
 		$allowed[] = 'sd-ai-agent/knowledge-search';
+		$allowed   = array_map( 'sanitize_text_field', array_filter( $allowed, 'is_string' ) );
 
-		return in_array( $ability_name, array_filter( $allowed, 'is_string' ), true );
+		return in_array( $ability_name, $allowed, true );
 	}
 }

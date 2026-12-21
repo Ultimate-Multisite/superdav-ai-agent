@@ -61,6 +61,12 @@ final class AbilitySchemaFilterTest extends WP_UnitTestCase {
 
 		if ( method_exists( WP_Ability::class, 'get_required_capabilities' ) ) {
 			$this->assertSame( array( 'list_users' ), $result['required_capabilities'] );
+
+			$ability = new GetThemesAbility(
+				'sd-ai-agent/get-themes',
+				( new AbilitySchemaFilter() )->normalize_ability_args( array(), 'sd-ai-agent/get-themes' )
+			);
+			$this->assertSame( array( 'edit_theme_options' ), $ability->get_required_capabilities() );
 		} else {
 			$this->assertArrayNotHasKey( 'required_capabilities', $result );
 		}
@@ -82,7 +88,7 @@ final class AbilitySchemaFilterTest extends WP_UnitTestCase {
 		$previous = get_option( Settings::OPTION_NAME, null );
 		update_option(
 			Settings::OPTION_NAME,
-			array( 'public_chat_allowed_abilities' => array( 'sd-ai-agent/list-users' ) )
+			array( 'public_chat_allowed_abilities' => array( ' sd-ai-agent/list-users ' ) )
 		);
 
 		try {

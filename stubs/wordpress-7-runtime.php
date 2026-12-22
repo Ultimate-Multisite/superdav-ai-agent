@@ -1397,6 +1397,21 @@ namespace {
 	}
 
 	/**
+	 * Prepare a value for JSON encoding according to its schema (stub).
+	 *
+	 * Preserves the JSON object/array distinction for empty values.
+	 *
+	 * @since 7.2.0
+	 *
+	 * @param mixed                $value  The value to prepare.
+	 * @param array<string, mixed> $schema The schema describing the value.
+	 * @return mixed The value prepared for JSON encoding.
+	 */
+	function wp_prepare_json_value_for_client( $value, array $schema ) {
+		return $value;
+	}
+
+	/**
 	 * Unregister a WordPress ability.
 	 *
 	 * @since 7.0.0

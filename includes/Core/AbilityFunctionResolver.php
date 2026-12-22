@@ -18,6 +18,7 @@ declare(strict_types=1);
 namespace SdAiAgent\Core;
 
 use SdAiAgent\Abilities\KnowledgeAbilities;
+use SdAiAgent\Infrastructure\WordPress\Abilities\AbilityJsonPreparer;
 use SdAiAgent\Tools\AbilityUsageTracker;
 use SdAiAgent\Tools\ModelHealthTracker;
 use SdAiAgent\Tools\SchemaExampleBuilder;
@@ -387,6 +388,10 @@ class AbilityFunctionResolver extends \WP_AI_Client_Ability_Function_Resolver {
 		// improve the current model's health score.
 		AbilityUsageTracker::record( $ability_name );
 		ModelHealthTracker::record_success();
+
+		// WordPress 7.2+: match core's resolver by preserving `{}` for empty
+		// values the output schema declares as objects. No-op on 7.0/7.1.
+		$result = AbilityJsonPreparer::prepare_result( $result, $ability );
 
 		return new FunctionResponse( $function_id, $function_name, $result );
 	}

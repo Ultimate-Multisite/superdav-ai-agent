@@ -66,24 +66,26 @@ abstract class AbstractAbility extends \WP_Ability {
 	 * @since 1.0.0
 	 *
 	 * @param string              $name       The namespaced ability name (e.g. 'sd-ai-agent/memory-save').
-	 * @param array<string,mixed> $properties Optional overrides. Supports 'label' and 'description'.
+	 * @param array<string,mixed> $properties Optional overrides. Supports 'label', 'description', and 'required_capabilities'.
 	 */
 	public function __construct( string $name, array $properties = array() ) {
 		$input_schema = \SdAiAgent\Infrastructure\Schema\SchemaNormalizer::normalize( $this->input_schema() );
-
-		parent::__construct(
-			$name,
-			array(
-				'label'               => ! empty( $properties['label'] ) ? $properties['label'] : $this->label(),
-				'description'         => ! empty( $properties['description'] ) ? $properties['description'] : $this->description(),
-				'category'            => $this->category(),
-				'input_schema'        => $input_schema,
-				'output_schema'       => $this->output_schema(),
-				'execute_callback'    => array( $this, 'execute_callback' ),
-				'permission_callback' => array( $this, 'permission_callback' ),
-				'meta'                => $this->meta(),
-			)
+		$args         = array(
+			'label'               => ! empty( $properties['label'] ) ? $properties['label'] : $this->label(),
+			'description'         => ! empty( $properties['description'] ) ? $properties['description'] : $this->description(),
+			'category'            => $this->category(),
+			'input_schema'        => $input_schema,
+			'output_schema'       => $this->output_schema(),
+			'execute_callback'    => array( $this, 'execute_callback' ),
+			'permission_callback' => array( $this, 'permission_callback' ),
+			'meta'                => $this->meta(),
 		);
+
+		if ( isset( $properties['required_capabilities'] ) && method_exists( \WP_Ability::class, 'get_required_capabilities' ) ) {
+			$args['required_capabilities'] = $properties['required_capabilities'];
+		}
+
+		parent::__construct( $name, $args );
 	}
 
 	/**

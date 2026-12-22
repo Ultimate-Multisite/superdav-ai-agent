@@ -421,6 +421,30 @@ class ToolCapabilities {
 	}
 
 	/**
+	 * Resolve capabilities suitable for WordPress 7.2's static declaration.
+	 *
+	 * Only abilities with an explicit map entry are declared. Unmapped abilities
+	 * continue to use the runtime-only admin fallback, while explicit opt-outs
+	 * remain callback-only. The core-cap filter is resolved when the ability is
+	 * registered; filters added later are therefore not reflected in the static
+	 * declaration, although permission callbacks still resolve them at runtime.
+	 *
+	 * @param string $ability_id The ability ID.
+	 * @return string[] Zero or more capabilities that apply to every invocation.
+	 */
+	public static function resolve_declared_core_caps( string $ability_id ): array {
+		if (
+			! isset( self::CORE_CAP_MAP[ $ability_id ] )
+			&& ! isset( self::GOOGLE_CALENDAR_CORE_CAP_MAP[ $ability_id ] )
+			&& ! isset( self::DESIGN_ARTIFACT_CORE_CAP_MAP[ $ability_id ] )
+		) {
+			return array();
+		}
+
+		return self::resolve_core_caps( $ability_id );
+	}
+
+	/**
 	 * Check whether the current user can execute a given ability.
 	 *
 	 * Dual-gate resolution:

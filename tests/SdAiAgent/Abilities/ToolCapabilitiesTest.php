@@ -367,6 +367,23 @@ class ToolCapabilitiesTest extends WP_UnitTestCase {
 		$this->assertContains( 'unfiltered_html', $caps );
 	}
 
+	/** Static declarations use explicit maps and registration-time filters only. */
+	public function test_declared_core_caps_exclude_fallbacks_and_honor_filter(): void {
+		$this->assertSame( array(), ToolCapabilities::resolve_declared_core_caps( 'sd-ai-agent/unmapped' ) );
+		$this->assertSame( array(), ToolCapabilities::resolve_declared_core_caps( 'sd-ai-agent/report-inability' ) );
+
+		$filter = static function ( array $caps, string $ability_id ): array {
+			return 'sd-ai-agent/list-users' === $ability_id ? array( 'edit_users' ) : $caps;
+		};
+		add_filter( 'sd_ai_agent_tool_required_core_cap', $filter, 10, 2 );
+
+		try {
+			$this->assertSame( array( 'edit_users' ), ToolCapabilities::resolve_declared_core_caps( 'sd-ai-agent/list-users' ) );
+		} finally {
+			remove_filter( 'sd_ai_agent_tool_required_core_cap', $filter, 10 );
+		}
+	}
+
 	/**
 	 * file-outline uses the same core cap as file-read.
 	 */

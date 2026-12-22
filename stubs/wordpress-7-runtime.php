@@ -1632,4 +1632,26 @@ namespace {
 	function wp_ai_client_prompt( string $prompt = '' ): WP_AI_Client_Prompt_Builder {
 		return new WP_AI_Client_Prompt_Builder( $prompt );
 	}
+
+	/**
+	 * Register an icon collection (WordPress 7.2+).
+	 *
+	 * @param string              $name Collection name.
+	 * @param array<string,mixed> $args Collection arguments.
+	 * @return bool
+	 */
+	function wp_register_icon_collection( string $name, array $args = array() ): bool {
+		return false;
+	}
+
+	/**
+	 * Register an SVG icon (WordPress 7.2+).
+	 *
+	 * @param string              $name Namespaced icon name.
+	 * @param array<string,mixed> $args Icon arguments.
+	 * @return bool
+	 */
+	function wp_register_icon( string $name, array $args = array() ): bool {
+		return false;
+	}
 }

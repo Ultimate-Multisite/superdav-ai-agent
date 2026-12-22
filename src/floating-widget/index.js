@@ -210,6 +210,37 @@ function FloatingWidget() {
 	] );
 
 	useEffect( () => {
+		const handleEntityAction = ( { action, item } ) => {
+			const postId = Number.parseInt( item?.id, 10 );
+			if ( ! postId ) {
+				return;
+			}
+
+			const postType = item?.type === 'page' ? 'page' : 'post';
+			const prompts = {
+				summarise: `Summarise the ${ postType } with ID ${ postId }. Do not change it; return a concise summary.`,
+				'generate-excerpt': `Generate and save a concise excerpt for the ${ postType } with ID ${ postId }. Preserve the existing meaning and tone.`,
+				'rewrite-title': `Rewrite and save the title of the ${ postType } with ID ${ postId }. Keep it accurate, specific, and concise.`,
+			};
+			const prompt = prompts[ action ];
+			if ( ! prompt ) {
+				return;
+			}
+
+			setFloatingOpen( true );
+			setFloatingMinimized( false );
+			sendMessage( prompt );
+		};
+
+		window.sdAiAgentEntityAction = handleEntityAction;
+		return () => {
+			if ( window.sdAiAgentEntityAction === handleEntityAction ) {
+				delete window.sdAiAgentEntityAction;
+			}
+		};
+	}, [ sendMessage, setFloatingMinimized, setFloatingOpen ] );
+
+	useEffect( () => {
 		const onboardingJob = sessionJobs?.[ currentSessionId ];
 
 		if (
